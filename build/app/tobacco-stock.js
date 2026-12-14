@@ -3,7 +3,7 @@
    what's out (and the sales it costs a week), money sitting in slow stock, Core-Mark order builder with the
    Core-Mark Customer First import file, and order history (an exported order counts as "on order" until a
    Core-Mark invoice for that store comes in).
-   On hand now = latest submitted weekly tobacco count + Core-Mark / Imperial invoices dated after it − sales since
+   On hand now = latest submitted weekly tobacco count + Core-Mark / Imperial invoices dated on or after the count day − sales since
    (sells a week × days since the count). Sells a week = the sales reports ticked on Tobacco Profit. */
 const TST={storeId:null,filter:'all',open:{},ord:null,orders:{},ordBusy:{},
  weeks:(()=>{try{return +localStorage.getItem('storeops_tob_order_weeks')||2}catch(e){return 2}})(),
@@ -46,7 +46,7 @@ function tstCompute(sid){const st=TPR.stores[sid];if(!st?.ready)return null;
  for(const it of TPR.inv?.items||[]){const inv=it.inv;if(!inv)continue;const text=it.description||'',size=swSizeFrom(text)||swSizeFrom(it.pack_size||'');
   const p=swMatch(text,it.product_code,size,st.products);if(!p)continue;
   if(/core[\s-]*mark/i.test(inv.supplier||'')&&it.product_code){const was=code.get(p.id);if(!was||was.date<inv.invoice_date)code.set(p.id,{code:String(it.product_code).trim(),date:inv.invoice_date})}
-  if(count&&inv.store_id===sid&&inv.invoice_date>count.count_date&&inv.invoice_date<=today)inn.set(p.id,(inn.get(p.id)||0)+tstLinePacks(it,p))}
+  if(count&&inv.store_id===sid&&inv.invoice_date>=count.count_date&&inv.invoice_date<=today)inn.set(p.id,(inn.get(p.id)||0)+tstLinePacks(it,p))}
  const onOrd=new Map();for(const o of TST.orders[sid]||[])if(o.status==='exported')for(const l of o.lines||[])if(l.pid)onOrd.set(l.pid,(onOrd.get(l.pid)||0)+(+l.packs||0));
  const days=count?Math.max(0,tstDaysBetween(count.count_date,today)):0;
  const rows=st.products.filter(p=>p.active!==false).map(p=>{const pc=tprPC(p),w=weekly.get(p.id)||0,cnt=counted.has(p.id)?counted.get(p.id):null,got=inn.get(p.id)||0;
