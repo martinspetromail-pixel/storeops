@@ -90,6 +90,17 @@ def main():
             row=page.inner_text('#swForms tr:has-text("10234808")').split('\t')
             ok('Ideal 6 cartons (48) - 32 on hand = order 2 cartons', row[8]=='2', row)
             ok('CSV carries the order', '6,2' in page.evaluate("swFormText(',')").split('10234808')[1].split('\n')[0])
+            # v63: an Imperial delivery that came after this (newest) count, dated the count day, is added to on hand.
+            im2=sql(f"insert into purchase_invoices(store_id,supplier,invoice_number,invoice_date,created_by,total) values('{PE}','Imperial Tobacco Company Limited','IT78','{today}','{owner}',450) returning id").split('\n')[0]
+            sql(f"insert into purchase_invoice_items(invoice_id,line_number,product_code,description,units_per_case,quantity_cases) values('{im2}',1,'10234808','DM SIGNATURE KS 8X25',8,3)")
+            page.evaluate("SW.ord=null;$('swForms').innerHTML=swFormsHtml()"); page.wait_for_function("document.querySelector('#swForms').innerText.includes('received since')",timeout=10000)
+            t=page.inner_text('#swForms'); row=page.inner_text('#swForms tr:has-text("10234808")').split('\t')
+            ok('received-since column and note name the invoice', 'received since' in t.lower() and 'On hand = this count + 1 invoice received since' in t, t[:600])
+            ok('on hand = 32 counted + 24 received = 7 CAR 0 PCK, 56 packs', row[3:7]==['7','0','56','24'], row)
+            ok('weekly use unchanged (24): the new invoice belongs to next week', row[7]=='24', row)
+            ok('Ideal 6 cartons (48) - 56 on hand = nothing to order', row[9]=='', row)
+            ok('the week\'s earlier invoice is not added again', page.evaluate("SW.ord.since.get('"+dmid+"')")==24)
+            ok('CSV uses live on hand', ',7,0,56,' in page.evaluate("swFormText(',')").split('10234808')[1].split('\n')[0])
             page.click('#swForms button:text-is("Products")'); page.wait_for_selector('.sw-pmt')
             page.fill('#swPmQ','vogue'); page.wait_for_timeout(200)
             ok('product list filters', page.locator('.sw-pmt tbody tr:visible').count()==1)
