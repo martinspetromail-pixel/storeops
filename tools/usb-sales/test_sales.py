@@ -99,14 +99,30 @@ def main():
         txt, hit = s.scrub('    page.get_by_label("Password").fill("hunter2")\n    page.fill("#user", "martin")\n')
         check("password scrubbed", hit and "hunter2" not in txt and "martin" in txt)
 
-        # a "logged in" browser state, as step 1 would save it
-        s.DATA.mkdir()
-        with sync_playwright() as p:
-            b = s.launch(p, headless=True)
-            c = b.new_context()
-            c.new_page().goto(url + "/login")
-            c.storage_state(path=str(s.STATE))
-            b.close()
+        # step 1: person logs in, then just closes the browser (no Enter) -> login still saved
+        s.launch.__defaults__ = (True,)  # headless in the test
+        (d / "config.ini").write_text(f"[site]\nurl = {url}/login\n")
+        real_input = __builtins__.input if hasattr(__builtins__, "input") else __builtins__["input"]
+        import builtins
+        builtins.input = lambda *a: threading.Event().wait()  # never presses Enter
+        import playwright.sync_api as pw
+        real_wait = pw.Page.wait_for_timeout
+        ticks = []
+
+        def wait_then_close(self, ms):
+            real_wait(self, ms)
+            ticks.append(1)
+            if len(ticks) == 3:  # logged in for a few seconds, then the window is closed
+                self.context.browser.close()
+        pw.Page.wait_for_timeout = wait_then_close
+        try:
+            s.do_login()
+        finally:
+            pw.Page.wait_for_timeout = real_wait
+            builtins.input = real_input
+        check("login saved after closing browser", s.STATE.exists() and "sid" in s.STATE.read_text())
+        check("log says login saved", "Login saved" in s.LOG.read_text())
+        (d / "config.ini").write_text(f"[site]\nurl = {url}/\n")
         s.STEPS.write_text(RECORDING.replace("URL", url).replace("headless=False", "headless=True"))
 
         # run: replays clicks with the saved login and saves the file

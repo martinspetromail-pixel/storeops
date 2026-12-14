@@ -7,10 +7,12 @@ Uses the Edge browser already on the computer. Three steps:
 """
 import configparser
 import datetime
+import json
 import os
 import re
 import subprocess
 import sys
+import threading
 import traceback
 from pathlib import Path
 
@@ -61,17 +63,34 @@ def do_login():
         ctx = browser.new_context(storage_state=str(STATE) if STATE.exists() else None)
         page = ctx.new_page()
         page.goto(url)
-        input("\nLog in to the website in the browser window (tick 'remember me' if there is one).\n"
-              "When you can see the main page, come back here and press Enter... ")
-        ctx.storage_state(path=str(STATE))
-        browser.close()
-    say("Login saved.")
+        print("\nLog in to the website in the browser window (tick 'remember me' if there is one).\n"
+              "When you can see the main page, close the browser window (or press Enter here).\n")
+        # Save the login every second while the browser is open, so closing the window is fine.
+        done = threading.Event()
+        threading.Thread(target=lambda: (input(), done.set()), daemon=True).start()
+        saved = False
+        while not done.is_set() and browser.is_connected() and ctx.pages:
+            try:
+                state = ctx.storage_state()  # read first, then write, so a closed window can't leave half a file
+                tmp = STATE.with_suffix(".tmp")
+                tmp.write_text(json.dumps(state), encoding="utf-8")
+                os.replace(tmp, STATE)
+                saved = True
+                ctx.pages[0].wait_for_timeout(1000)
+            except Exception:  # noqa: BLE001  (window closed mid-save)
+                break
+        try:
+            browser.close()
+        except Exception:  # noqa: BLE001
+            pass
+    say("Login saved. Next: 2-record." if saved and STATE.exists() else
+        "Login was NOT saved. Run 1-login again and leave the black window open while you log in.")
 
 
 def do_record():
     url = site_url()
     if not STATE.exists():
-        sys.exit("Do step 1 (1-login) first.")
+        sys.exit(f"No saved login found in {DATA}. Do step 1 (1-login) first, from the same folder.")
     raw = DATA / "steps_raw.py"
     print("\nA browser opens, already logged in. Click through to the sales report and download it,\n"
           "exactly as you normally do. Then close the browser window.\n")
@@ -146,7 +165,16 @@ def do_run():
     return 0
 
 
+def check_unzipped():
+    """Double-clicking inside a zip runs from a temp folder, so nothing is kept."""
+    p = str(HERE).lower()
+    if os.name == "nt" and (".zip" in p or "\\appdata\\local\\temp\\" in p):
+        sys.exit("You're running this from inside the zip file. Unzip it onto the USB key first "
+                 "(right-click the zip -> Extract All), then use the files on the key.")
+
+
 if __name__ == "__main__":
+    check_unzipped()
     step = sys.argv[1] if len(sys.argv) > 1 else ""
     if step == "login":
         do_login()

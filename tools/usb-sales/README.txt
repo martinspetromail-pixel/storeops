@@ -4,10 +4,13 @@ Nothing gets installed. Everything stays on this USB key.
 It uses the Edge browser that is already on the computer.
 
 ONE TIME
-1. Plug in the key. Open config.ini (double-click, it opens in Notepad).
+0. Unzip first: right-click the zip > Extract All, and pick the USB key.
+   Use the files ON THE KEY, not the ones inside the zip.
+1. Open config.ini (double-click, it opens in Notepad).
    Paste the pricebook website address after "url = " and save.
 2. Double-click 1-login.bat. A browser opens. Log in like normal.
-   When you see the main page, go back to the black window and press Enter.
+   When you see the main page, just close the browser window.
+   The black window should say "Login saved".
 3. Double-click 2-record.bat. A browser opens, already logged in.
    Click through to the sales report and download it, the way you
    always do. Then close the browser window. Your clicks are saved.
