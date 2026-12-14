@@ -1,0 +1,72 @@
+"""Shelf tag list (v63, migration v44zx): staff scan or search items, owner/lead download the UPCs as a .txt (one per line) and clear the list; store privacy."""
+import json
+exec(open('run_e2e.py').read().split('def main():')[0])
+def main():
+    KC=sql("select id from stores where name='Kincardine'"); PE=sql("select id from stores where name='Port Elgin'")
+    pe=sql("select id from profiles where email='pe@test'"); kc=sql("select id from profiles where email='kc@test'")
+    sql("""insert into tab_items(barcode,name,pb_cost,supplier,from_pricebook) values
+      ('180854000101','RedB Ener 250ml REDB',2.2125,'Red Bull',true),
+      ('060410013581','Dori Bold BBQ 65g FRIL',1.05,'Frito Lay Canada',true)""")
+    sql(f"insert into tag_requests(store_id,upc,added_by,added_name) values('{PE}','067000000001','{pe}','Pat PE')")
+    with sync_playwright() as pw:
+        b=pw.chromium.launch(executable_path='/usr/bin/google-chrome',args=['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream','--use-file-for-fake-video-capture=/home/claude/tests/e2e/upc.y4m','--no-sandbox'])
+        port=54391; srv=server('/home/claude/build/app',port); errs=[]
+        try:
+            ctx,page=new_page(b,port,errs); ctx.grant_permissions(['camera']); login(page,'kc@test'); page.wait_for_timeout(2500)
+            ok('staff menu has Shelf Tags', 'Shelf Tags' in page.inner_text('#sideNav'))
+            ok('staff home has the Shelf tags tile', page.is_visible('[data-tag-tile]'))
+            page.click('[data-tag-tile]'); page.wait_for_selector('#tagList >> text=Nothing on the list yet')
+            ok('staff do not see the other store\'s list', '067000000001' not in page.inner_text('#content'))
+            ok('staff have no download button', page.locator('#tagDl').count()==0)
+            # camera scan (fake camera shows a Budweiser 6-pack UPC) → saved, scanner reopens for the next one
+            page.click('text=Scan barcodes'); page.wait_for_function("()=>TAG.rows.length===1",timeout=20000)
+            scanned=sql(f"select upc from tag_requests where store_id='{KC}'")
+            ok('camera scan saves the UPC for their store', len(scanned)>=12 and scanned.isdigit(), scanned)
+            page.wait_for_selector('#alcVideo',timeout=10000); ok('scanner reopens for the next item', True)
+            page.wait_for_timeout(1500)
+            ok('the same barcode still in front of the camera is not added twice', sql(f"select count(*) from tag_requests where store_id='{KC}'")=='1')
+            page.click('#modal >> text=Close')
+            # search by name
+            page.fill('#tagFind','red bull 250'); page.wait_for_selector('.tag-hit'); page.click('.tag-hit:has-text("RedB Ener 250ml")'); page.wait_for_timeout(1200)
+            ok('search by name adds the item with its UPC and name', sql("select name||'|'||added_name from tag_requests where upc='180854000101'")=='RedB Ener 250ml REDB|Kim KC')
+            # typed UPC: name looked up from the price list
+            page.fill('#tagFind','060410013581'); page.press('#tagFind','Enter'); page.wait_for_timeout(1500)
+            ok('typed UPC is added with its price-list name', sql("select name from tag_requests where upc='060410013581'")=='Dori Bold BBQ 65g FRIL')
+            page.fill('#tagFind','060410013581'); page.press('#tagFind','Enter'); page.wait_for_timeout(1200)
+            ok('a UPC already on the list is not added again', sql("select count(*) from tag_requests where upc='060410013581'")=='1' and 'Already on the list' in page.inner_text('#toast'))
+            page.fill('#tagFind','99999999999'); page.press('#tagFind','Enter'); page.wait_for_timeout(1200)
+            ok('an unknown UPC is still saved (no name)', sql("select coalesce(name,'none') from tag_requests where upc='99999999999'")=='none')
+            ok('list shows 4 items', 'Tags to print (4)' in page.inner_text('#tagCount'), page.inner_text('#tagCount'))
+            page.locator('.tag-row:has-text("99999999999") >> button').click(); page.wait_for_timeout(1200)
+            ok('staff can take off their own mistake', sql("select count(*) from tag_requests where upc='99999999999'")=='0')
+            r=page.evaluate("""async()=>{const r=await client.from('tag_requests').update({printed_at:new Date().toISOString()}).eq('store_id',profile.store_id).select();return (r.data||[]).length}""")
+            ok('staff cannot clear the list', sql(f"select count(*) from tag_requests where printed_at is not null")=='0', json.dumps(r))
+            r=page.evaluate(f"""async()=>{{const r=await client.from('tag_requests').insert({{store_id:'{PE}',upc:'123456789012',added_by:profile.id}});return !!r.error}}""")
+            ok('staff cannot add to the other store', sql("select count(*) from tag_requests where upc='123456789012'")=='0')
+            ctx.close()
+            # owner downloads Kincardine's list
+            ctx,page=new_page(b,port,errs); login(page,'owner@test'); page.select_option('#storeSelect','ALL'); page.wait_for_timeout(1500)
+            ok('owner menu has Shelf Tags', 'Shelf Tags' in page.inner_text('#sideNav'))
+            page.evaluate("go('tags')"); page.wait_for_selector('#tagStore'); page.select_option('#tagStore',label='Kincardine'); page.wait_for_selector('#tagList .tag-row')
+            ok('owner sees Kincardine\'s 3 items', 'Tags to print (3)' in page.inner_text('#tagCount'))
+            with page.expect_download() as d: page.click('#tagDl')
+            dl=d.value; txt=open(dl.path(),'rb').read().decode()
+            ok('download is a .txt named for the store', dl.suggested_filename.startswith('shelf_tags_kincardine_') and dl.suggested_filename.endswith('.txt'), dl.suggested_filename)
+            ok('file is just the UPCs, one per line, in scan order', txt==f'{scanned}\r\n180854000101\r\n060410013581\r\n', repr(txt))
+            page.once('dialog',lambda dg: dg.accept()); page.click('#tagClear'); page.wait_for_selector('#tagList >> text=Nothing on the list yet')
+            ok('Clear list marks them printed (kept, not deleted)', sql(f"select count(*) from tag_requests where store_id='{KC}' and printed_at is not null")=='3')
+            ok('Port Elgin list is untouched', sql(f"select count(*) from tag_requests where store_id='{PE}' and printed_at is null")=='1')
+            ctx.close()
+            # team lead
+            sql(f"update profiles set team_lead=true,lead_perms='{{payroll}}' where id='{pe}'")
+            ctx,page=new_page(b,port,errs); login(page,'pe@test'); page.wait_for_timeout(2000)
+            ok('team lead menu has Shelf Tags', 'Shelf Tags' in page.inner_text('#sideNav'))
+            page.evaluate("go('tags')"); page.wait_for_selector('#tagList .tag-row')
+            ok('team lead can download', page.locator('#tagDl').count()==1)
+            with page.expect_download() as d: page.click('#tagDl')
+            ok('Port Elgin file has its one UPC', open(d.value.path(),'rb').read().decode()=='067000000001\r\n')
+            ctx.close()
+            ok('no browser errors', not [e for e in errs if not any(x in e for x in ['shift_transfers','follow','WebSocket','net::','status of 4'])], str(errs)[:300])
+        finally: srv.terminate()
+    print(f"{sum(r[1] for r in results)}/{len(results)} passed")
+main()
