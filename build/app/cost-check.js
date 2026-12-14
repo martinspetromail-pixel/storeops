@@ -1,6 +1,8 @@
 /* StoreOps v63 — 💲 Cost check (owner page). Scan a barcode or type a name / barcode to see what a product costs:
    cost each and where it came from (same order as staff tabs: your cost, newest invoice, invoice waiting for review,
-   name match, pricebook, tobacco, alcohol), the shelf price and margin, pack / case or carton cost, and the last invoices.
+   name match, pricebook, tobacco, alcohol), the shelf price and margin, pack / case or carton cost, the last invoices, and
+   how many each store should have for stock-tracked items: tobacco as on Tobacco Stock (last count + deliveries − sales
+   since), alcohol as on the Alcohol page (counts + deliveries − sales).
    Search: storeops_tab_search (names and barcodes). Details: storeops_cost_check (migration v44zx, owner only). */
 const CC={q:'',list:[],detail:null,busy:false,seq:0};
 const ccMoney=v=>v==null||v===''||!isFinite(+v)?'':'$'+(+v).toFixed(Math.abs(+v)<1?3:2);
@@ -62,10 +64,35 @@ function ccDrawDetail(){const el=$('ccDetail');if(!el)return;const d=CC.detail;i
    ${fact('Case cost (pricebook)',d.case_cost!=null?ccMoney(d.case_cost):'')}
    ${fact('Carton cost',d.carton_cost!=null?`${ccMoney(d.carton_cost)}${d.per_carton?` (${+d.per_carton} packs)`:''}`:'')}
   </div>
+  <div class="section-title" style="margin-top:16px">Should have in stock</div><div id="ccStock"></div>
   ${hist.length?`<div class="section-title" style="margin-top:16px">Recent invoices</div><div class="table-wrap"><table class="table cc-hist"><thead><tr><th>Date</th><th>Supplier</th><th>Cost each</th><th>Case</th></tr></thead><tbody>
    ${hist.map(h=>`<tr><td>${esc(pwDateLabel(h.invoice_date))}</td><td>${esc(h.supplier||'')}</td><td>${h.unit_cost!=null?ccMoney(h.unit_cost):''}</td><td>${h.case_cost!=null?ccMoney(h.case_cost)+(h.units_per_case?` / ${+h.units_per_case}`:''):''}</td></tr>`).join('')}</tbody></table></div>`:''}
-  <div class="modal-actions" style="justify-content:flex-start"><button class="btn primary" onclick="ccScan()">📷 Scan another</button></div></div>`}
+  <div class="modal-actions" style="justify-content:flex-start"><button class="btn primary" onclick="ccScan()">📷 Scan another</button></div></div>`;
+ ccDrawStock()}
+
+// How many each store should have. Tobacco needs the store's count, invoices and sales reports (loaded the same way as
+// Tobacco Stock, redrawn as each store finishes); alcohol comes with the lookup.
+function ccDrawStock(){const el=$('ccStock'),d=CC.detail;if(!el||!d?.known)return;const out=[];
+ const line=(store,what,more)=>`<div class="cc-stock-row" style="margin:6px 0"><b>${esc(store)}:</b> ${what}${more?`<div class="smalltext">${more}</div>`:''}</div>`;
+ if(d.tob_name&&typeof tstCompute==='function'){
+  for(const s of tprStoreList()){const st=TPR.stores[s.id];
+   if(TPR.err[s.id]){out.push(line(s.name,`couldn't work it out (${esc(TPR.err[s.id])})`));continue}
+   if(!st?.ready){if(!TPR.busy[s.id])tprLoadStore(s.id);out.push(line(s.name,'⏳ working it out (reads the count, invoices and sales reports)…'));continue}
+   const p=st.products.find(x=>x.name===d.tob_name&&(x.size||null)===(d.tob_size||null));
+   if(!p){out.push(line(s.name,'not on this store\'s tobacco list'));continue}
+   if(p.active===false){out.push(line(s.name,'not carried (turned off in Products)'));continue}
+   const x=tstCompute(s.id),r=x?.rows.find(r=>r.p.id===p.id);
+   if(!x?.count){out.push(line(s.name,'no weekly tobacco count yet'));continue}
+   if(!r||r.now==null){out.push(line(s.name,`not counted on ${esc(pwDateLabel(x.count.count_date))}`));continue}
+   const sold=Math.max(0,r.counted+r.delivered-r.now),keep=tstKeepText(r);
+   out.push(line(s.name,`<b>${esc(tstQty(r))}</b> <span class="smalltext">(${Math.round(r.now)} packs)</span>`,
+    `Counted ${esc(pwDateLabel(x.count.count_date))}: ${r.counted}${r.delivered?` + ${r.delivered} delivered`:''}${sold?` − about ${Math.round(sold)} sold since`:''}${keep?` · keep on hand: ${esc(keep)}`:''}${r.weeksLeft!=null?` · about ${Math.round(r.weeksLeft*10)/10} weeks left`:''}`))}}
+ for(const a of d.alcohol||[]){const u=Math.max(1,+a.units||1),v=+a.stock||0,whole=Math.floor(v+1e-9),singles=Math.round((v-whole)*u);
+  const qty=u>1?`${whole} pk${singles?` + ${singles} single${singles>1?'s':''}`:''}`:String(Math.round(v*100)/100);
+  out.push(line(a.store,a.counted?`<b>${esc(qty)}</b>`:'not counted yet',`${a.name!==d.name?esc(a.name)+' · ':''}Alcohol page stock (counts + deliveries − sales)${+a.target>0?` · keep on hand: ${+a.target} pk`:''}`))}
+ el.innerHTML=out.join('')||'<div class="smalltext">Stock isn\'t tracked for this item. Only tobacco (weekly count) and alcohol are counted.</div>'}
 
 if(!ownerNav.some(n=>n[0]==='costcheck')){const i=ownerNav.findIndex(n=>n[0]==='invoices');ownerNav.splice(i>=0?i+1:ownerNav.length,0,['costcheck','💲','Cost check'])}
 {const _ccRender=render;render=function(){if(page==='costcheck'){$('content').classList.remove('is-home');return renderCostCheck()}return _ccRender.apply(this,arguments)}}
-Object.assign(window,{CC,renderCostCheck,ccType,ccEnter,ccSearch,ccPick,ccScan,ccScanned,ccOpen,ccDrawDetail,ccDrawList,ccMoney});
+{const _ccTprDraw=tprDraw;tprDraw=function(){if(page==='costcheck')return ccDrawStock();return _ccTprDraw.apply(this,arguments)}}
+Object.assign(window,{CC,ccDrawStock,renderCostCheck,ccType,ccEnter,ccSearch,ccPick,ccScan,ccScanned,ccOpen,ccDrawDetail,ccDrawList,ccMoney});
