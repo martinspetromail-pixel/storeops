@@ -1,0 +1,68 @@
+"""Daily Paperwork lotto activations (v44zg): activations read off the yellow OLG slip, ticket price per game number (lotto_games), checked against "Added" on the count sheet."""
+import os, json, datetime
+exec(open('run_e2e.py').read().split('\ndef main():')[0])
+def main():
+    PEs=sql("select id from stores where name='Port Elgin'")
+    today=datetime.date.fromisoformat(sql("select (now() at time zone 'America/Toronto')::date")); day=(today-datetime.timedelta(days=1)).isoformat()
+    # Exactly what the owner's real slip shows (1 Dec 2026): game, packs, $ per line, no ticket price, no $ total.
+    json.dump({'activations':[{'game':'3500 MONEY MCHN','price':None,'packs':1,'tickets':None,'value':350},{'game':'3359 CROSS DELUXE','price':None,'packs':1,'tickets':None,'value':200},{'game':'3246 CROSSWORD','price':None,'packs':1,'tickets':None,'value':210},{'game':'4100 NEW GAME','price':None,'packs':1,'tickets':None,'value':300},{'game':'4200 LUCKY 7','price':None,'packs':1,'tickets':None,'value':350}],'activations_total':None},open('/tmp/pw_fake_activations.json','w'))
+    photo='/home/claude/tests/e2e/invoice-photo.jpg'
+    with sync_playwright() as pw:
+        b=pw.chromium.launch(executable_path='/usr/bin/google-chrome',args=['--no-sandbox']); srv=server('/home/claude/build/app',54391); errs=[]
+        try:
+            ctx,page=new_page(b,54391,errs); login(page,'pe@test'); page.wait_for_timeout(2500)
+            C=lambda d: page.evaluate("d=>pwChecks(d,null).filter(c=>c.label.includes('activated'))",d)
+            sheet=lambda a30,a5=0:{'lotto':{'$30':{'shift1':80,'added':a30,'shift2':90},'$5':{'shift1':50,'added':a5,'shift2':45}}}
+            olg={'online_sales':1,'net_terminal':1}
+            r=C({'sheet':sheet(20,50),'olg':{**olg,'activated':{'$30':{'tickets':20},'$5':{'tickets':50}}}})
+            ok('activations matching Added are ok', len(r)==1 and r[0]['status']=='ok', r)
+            r=C({'sheet':sheet(20,0),'olg':{**olg,'activated':{'$30':{'tickets':20},'$5':{'tickets':50}}}})
+            ok('activated but not added is flagged by price', r[0]['status']=='bad' and '$5: slip 50, sheet 0' in r[0]['detail'], r)
+            r=C({'sheet':sheet(20,0),'olg':{**olg,'activations_total':600}})
+            ok('total-only slip checks the $ value', r[0]['status']=='ok' and '$600' in r[0]['detail'], r)
+            r=C({'sheet':sheet(20,0),'olg':{**olg,'activations_total':500}})
+            ok('total-only mismatch flagged', r[0]['status']=='bad' and 'off by $100' in r[0]['detail'], r)
+            r=C({'sheet':sheet(20,0),'olg':olg})
+            ok('added with no activation on the slip is flagged', r[0]['status']=='bad' and 'no activation' in r[0]['detail'], r)
+            r=C({'sheet':sheet(20,0)})
+            ok('added with no slip yet is missing, not bad', r[0]['status']=='missing', r)
+            r=C({'sheet':sheet(0,0),'olg':olg})
+            ok('no activations and nothing added: no check shown', r==[], r)
+            o=page.evaluate("()=>{PW.games={};const o={};pwMergeActivations(o,{activations:[{price:30,tickets:20,value:600},{price:null,tickets:50,value:250}],activations_total:850});return o}")
+            ok('priced slip lines roll up by price (price from value ÷ tickets)', o['activated']['$30']['tickets']==20 and o['activated']['$5']['tickets']==50 and o['activations_total']==850, o)
+            o=page.evaluate("()=>{PW.games={};const o={};pwMergeActivations(o,{activations:[{game:'3500 MONEY MCHN',packs:1,value:350},{game:'3359 CROSS DELUXE',packs:1,value:200},{game:'3246 CROSSWORD',packs:1,value:210}],activations_total:null});return o}")
+            ok('real slip (no prices, no total): $ total from the lines, no guessed prices', o.get('activations_total')==760 and not o.get('activated'), o)
+            r=C({'sheet':{'lotto':{'$5':{'shift1':10,'added':70,'shift2':20},'$10':{'shift1':5,'added':20,'shift2':5},'$3':{'shift1':0,'added':70,'shift2':10}}},'olg':{**olg,'activations_total':760}})
+            ok('real slip total matches sheet Added × price', r[0]['status']=='ok' and '$760' in r[0]['detail'], r)
+            r=C({'sheet':{'lotto':{'$5':{'shift1':10,'added':70,'shift2':20},'$10':{'shift1':5,'added':20,'shift2':5}}},'olg':{**olg,'activations_total':760}})
+            ok('one pack not written in Added is flagged', r[0]['status']=='bad' and 'off by $210' in r[0]['detail'], r)
+            # Screen: step 2 shows what was read and the tickets per price
+            page.click('[data-pw-tile]'); page.wait_for_selector('#pwDate'); page.fill('#pwDate',day); page.click('button:text-is("Start / continue")'); page.wait_for_selector('[data-group=sheet]')
+            page.click('button:text-is("Next ›")'); page.wait_for_selector('[data-group=olg]')
+            page.set_input_files('[data-group=olg] input[capture]',photo)
+            page.wait_for_function("document.querySelector('#pwStatus_olg')?.textContent.includes('✓ Read')",timeout=30000)
+            t=page.inner_text('[data-group=olg]')
+            ok('step 2 lists the activations read from the slip', 'Packs activated' in t and 'MONEY MCHN' in t and '$350.00' in t, t)
+            ok('the three owner games start with their prices', sql("select string_agg(game_no||'='||price,',' order by game_no) from lotto_games")=='3246=3,3359=20,3500=5')
+            row=lambda no: page.inner_text(f'[data-group=olg] tr:has-text("{no}")')
+            ok('known games show their price and tickets (no picker for staff)', '$5' in row('3500') and '70' in row('3500') and '$20' in row('3359') and '10' in row('3359') and '$3' in row('3246') and page.locator('[data-group=olg] tr:has-text("3500") select').count()==0, row('3500'))
+            ok('new game with an unseen pack value: price left to pick', page.input_value('[data-group=olg] tr:has-text("4100") select')=='' and '❔' in row('4100'))
+            ok('new game with a $350 pack: $5 suggested from the pack value, marked to check', page.input_value('[data-group=olg] tr:has-text("4200") select')=='5' and '❔' in row('4200'))
+            ok('staff asked to pick prices', 'Pick the ticket price' in t)
+            page.select_option('[data-group=olg] tr:has-text("4100") select','10'); page.wait_for_timeout(1200)
+            ok('picked price is remembered for the game', sql("select price from lotto_games where game_no='4100'")=='10' and sql("select pack_value from lotto_games where game_no='4100'")=='300')
+            ok('row shows 30 tickets at $10', '30' in row('4100') and '❔' not in row('4100'))
+            page.select_option('[data-group=olg] tr:has-text("4200") select','5'); page.wait_for_timeout(1200)
+            ok('confirming the suggested price saves it too', sql("select price from lotto_games where game_no='4200'")=='5' and 'Pick the ticket price' not in page.inner_text('[data-group=olg]'))
+            saved=json.loads(sql(f"select data->'olg' from daily_paperwork where store_id='{PEs}' and business_date='{day}'"))
+            ok('activations saved by price with the day', saved['activations_total']==1410 and saved['activated']['$5']['tickets']==140 and saved['activated']['$10']['tickets']==30 and saved['activated']['$20']['tickets']==10 and saved['activated']['$3']['tickets']==70, saved.get('activated'))
+            r=page.evaluate("d=>pwChecks(d,null).filter(c=>c.label.includes('activated'))",{'sheet':{'lotto':{'$5':{'shift1':0,'added':140,'shift2':0},'$10':{'shift1':0,'added':30,'shift2':0},'$20':{'shift1':0,'added':10,'shift2':0},'$3':{'shift1':0,'added':0,'shift2':0}}},'olg':saved})
+            ok('check names the price that was not added', r[0]['status']=='bad' and '$3: slip 70, sheet 0' in r[0]['detail'], r)
+            # Staff can't change a known game's price (owner / team lead only)
+            res=page.evaluate("async()=>{const {error}=await client.from('lotto_games').update({price:2}).eq('game_no','3500').select();return sql=1}")
+            ok('staff cannot change a known game price', sql("select price from lotto_games where game_no='3500'")=='5')
+            ok('no browser errors', not [e for e in errs if not any(x in e for x in ['WebSocket','net::','status of 4'])], errs)
+        finally:
+            os.remove('/tmp/pw_fake_activations.json'); srv.terminate(); b.close()
+    print(f"{sum(r[1] for r in results)}/{len(results)} passed")
+main()

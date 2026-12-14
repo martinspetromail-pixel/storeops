@@ -1,0 +1,15 @@
+# build output
+deploy_v*/
+*.zip
+node_modules/
+__pycache__/
+*.pyc
+# never commit secrets or real pay data
+.env
+.env.*
+*secret*
+*token*
+gmail*script*
+real_paystubs/
+# test artefacts
+tests/e2e/shots/

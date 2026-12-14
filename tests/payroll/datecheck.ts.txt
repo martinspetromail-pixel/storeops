@@ -1,0 +1,28 @@
+// Shared by scan-invoice and email-invoice (kept identical in both files).
+// Catch day/month swaps (e.g. 12/04/2026 read as April 12 instead of December 4) and dates far from when the invoice arrived.
+function checkInvoiceDate(p:any,fileName:string,received:string){
+ const out={flags:[] as string[],notes:[] as string[]};
+ const iso=(y:number,m:number,d:number)=>{if(m<1||m>12||d<1||d>31)return null;const t=new Date(Date.UTC(y,m-1,d));return t.getUTCMonth()===m-1&&t.getUTCDate()===d?t.toISOString().slice(0,10):null};
+ const days=(a:string,b:string)=>Math.round((Date.parse(a+'T12:00:00Z')-Date.parse(b+'T12:00:00Z'))/864e5);
+ const nice=(s:string)=>new Date(s+'T12:00:00Z').toLocaleDateString('en-CA',{year:'numeric',month:'long',day:'numeric',timeZone:'UTC'});
+ const m=String(p.invoice_date||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);if(!m){if(p.invoice_date)out.flags.push('date_check'),out.notes.push('The invoice date could not be read as a date.');return out}
+ const y=+m[1],mo=+m[2],d=+m[3],read=iso(y,mo,d);if(!read){out.flags.push('date_check');out.notes.push('The invoice date is not a real date.');return out}
+ const swapped=d<=12&&d!==mo?iso(y,d,mo):null;
+ // dates printed in the file name, e.g. "BAT Invoice 2023406080 12042026.PDF" (MMDDYYYY), "20261204", "04-12-2026"
+ const named=new Set<string>();
+ for(const g of String(fileName||'').matchAll(/(?<!\d)(\d{8})(?!\d)/g)){const s=g[1];
+  for(const c of [iso(+s.slice(4),+s.slice(0,2),+s.slice(2,4)),iso(+s.slice(0,4),+s.slice(4,6),+s.slice(6)),iso(+s.slice(4),+s.slice(2,4),+s.slice(0,2))])if(c&&Math.abs(days(c,received))<=120)named.add(c)}
+ for(const g of String(fileName||'').matchAll(/(?<!\d)(\d{1,2})[-_. ](\d{1,2})[-_. ](\d{4})(?!\d)/g))for(const c of [iso(+g[3],+g[1],+g[2]),iso(+g[3],+g[2],+g[1])])if(c&&Math.abs(days(c,received))<=120)named.add(c);
+ for(const g of String(fileName||'').matchAll(/(?<!\d)(20\d{2})(\d{2})(\d{2})(?:\d{4}|\d{6})(?!\d)/g)){const c=iso(+g[1],+g[2],+g[3]);if(c&&Math.abs(days(c,received))<=400)named.add(c)}   // 20260730104332 = date + time
+ const age=days(received,read);   // positive = invoice dated before it arrived
+ const plausible=(s:string)=>{const a=days(received,s);return a>=-3&&a<=14};
+ const fix=(to:string,why:string)=>{p.invoice_date=to;out.notes.push(`Date corrected from ${nice(read)} to ${nice(to)} (${why}). Check it against the invoice.`);
+  p.warnings=[...(Array.isArray(p.warnings)?p.warnings:[]),`Invoice date read as ${read}; corrected to ${to} (${why}).`]};
+ if(swapped&&named.has(swapped)&&!named.has(read)){fix(swapped,'day and month were swapped; the file name shows this date');return out}
+ if(named.has(read))return out;   // the file name shows the same date: trust it
+ if(age>90||age<-7){
+  if(swapped&&plausible(swapped)){fix(swapped,`day and month were swapped; it arrived on ${nice(received)}`);out.flags.push('date_check');return out}
+  out.flags.push('date_check');out.notes.push(`The invoice date reads as ${nice(read)}, ${age>0?age+' days before':(-age)+' days after'} it was received (${nice(received)}).${swapped?` If the day and month are swapped it would be ${nice(swapped)}.`:''} Check the date before approving.`);
+ }
+ return out;
+}

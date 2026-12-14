@@ -1,0 +1,6 @@
+/vendor/*.mjs
+  Content-Type: text/javascript; charset=utf-8
+/sw.js
+  Cache-Control: no-cache
+/index.html
+  Cache-Control: no-cache

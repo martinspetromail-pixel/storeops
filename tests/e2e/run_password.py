@@ -1,0 +1,57 @@
+"""Staff change their own password (v44zh); the owner keeps control (per-person switch, reset, notification, last-changed line)."""
+import os, json
+exec(open('run_e2e.py').read().split('\ndef main():')[0])
+PAT='00000000-0000-0000-0000-00000000000b'
+def main():
+    with sync_playwright() as pw:
+        b=pw.chromium.launch(executable_path='/usr/bin/google-chrome',args=['--no-sandbox']); srv=server('/home/claude/build/app',54391); errs=[]
+        try:
+            ctx,page=new_page(b,54391,errs); login(page,'pe@test'); page.wait_for_timeout(1500)
+            ok('staff see a Password button beside Sign out', page.is_visible('#acctPwBtn'))
+            page.click('#acctPwBtn'); page.wait_for_selector('#acctCur')
+            ok('modal tells staff the owner is told and can reset', 'owner is told' in page.inner_text('#modal'))
+            def attempt(cur,n1,n2,wait=0):
+                page.fill('#acctCur',cur); page.fill('#acctNew',n1); page.fill('#acctNew2',n2); page.click('#acctSave'); page.wait_for_timeout(wait or 300)
+                return page.inner_text('#acctErr') if page.is_visible('#acctErr') else ''
+            ok('short password refused', 'at least 8' in attempt('test','short','short'))
+            ok('mismatch refused', "don't match" in attempt('test','newpass123','newpass124'))
+            ok('wrong current password refused', 'not right' in attempt('nope','newpass123','newpass123',1500))
+            ok('nothing recorded after a refusal', sql(f"select coalesce(password_changed_by,'') from profiles where id='{PAT}'")=='')
+            attempt('test','newpass123','newpass123',1500)
+            ok('password changed', not page.is_visible('#acctCur') and 'Password changed' in page.inner_text('#toast'))
+            ok('change recorded as by themselves', sql(f"select password_changed_by||'/'||(password_changed_at is not null) from profiles where id='{PAT}'")=='self/true')
+            ok('owner notified', sql("select count(*) from notifications n join profiles p on p.id=n.employee_id where p.role='owner' and n.title='Password changed' and n.body like 'Pat PE changed%'")=='1')
+            ok('staff cannot switch their own setting off/on behind the app', 'owner' in page.evaluate(f"async()=>{{const {{error}}=await client.from('profiles').update({{can_change_password:true,password_changed_by:'owner'}}).eq('id','{PAT}');return error?.message||'no error'}}").lower() and sql(f"select password_changed_by from profiles where id='{PAT}'")=='self')
+            ctx.close()
+            ctx,page=new_page(b,54391,errs)
+            page.fill('#email','pe@test'); page.fill('#password','test'); page.click('#loginBtn'); page.wait_for_timeout(1500)
+            ok('old password no longer works', not page.is_visible('#sideNav .nav'))
+            page.fill('#password','newpass123'); page.click('#loginBtn'); page.wait_for_selector('#sideNav .nav',timeout=15000)
+            ok('new password works', True); ctx.close()
+            # Owner side
+            ctx,page=new_page(b,54391,errs); login(page,'owner@test'); page.wait_for_timeout(1500)
+            ok('owner has the Password button for their own login', page.is_visible('#acctPwBtn'))
+            page.evaluate("go('employees')"); page.wait_for_timeout(800); page.click(f"[onclick=\"openEditEmployeeModal('{PAT}')\"]"); page.wait_for_selector('#editEmpCanPw')
+            m=page.inner_text('#modal')
+            ok('edit employee shows the switch, on by default', page.is_checked('#editEmpCanPw'))
+            ok('edit employee shows when and who last changed it', 'last changed' in m and 'by them' in m, m)
+            page.uncheck('#editEmpCanPw'); page.click('button:text-is("Save changes")'); page.wait_for_timeout(1200)
+            ok('owner turned it off', sql(f"select can_change_password from profiles where id='{PAT}'")=='f')
+            page.click(f"[onclick=\"openEditEmployeeModal('{PAT}')\"]"); page.wait_for_selector('#editEmpCanPw')
+            page.fill('#editEmpPassword','ownerset99'); page.click('button:text-is("Save changes")'); page.wait_for_timeout(1200)
+            ok('owner reset still works when the switch is off', sql(f"select password_changed_by from profiles where id='{PAT}'")=='owner' and sql(f"select can_change_password from profiles where id='{PAT}'")=='f')
+            page.click(f"[onclick=\"openEditEmployeeModal('{PAT}')\"]"); page.wait_for_selector('#editEmpCanPw')
+            ok('modal now says the owner changed it', 'by you' in page.inner_text('#modal'))
+            ctx.close()
+            ctx,page=new_page(b,54391,errs)
+            page.fill('#email','pe@test'); page.fill('#password','ownerset99'); page.click('#loginBtn'); page.wait_for_selector('#sideNav .nav',timeout=15000); page.wait_for_timeout(1000)
+            ok("owner's new password works for staff", True)
+            ok('Password button hidden when the owner turned it off', not page.is_visible('#acctPwBtn'))
+            r=page.evaluate("async()=>{const {error}=await client.functions.invoke('manage-staff',{body:{action:'change_own_password',current_password:'ownerset99',new_password:'sneaky1234'}});try{return (await error.context.json()).error}catch(e){return String(error)}}")
+            ok('function refuses too when switched off', 'set by the owner' in r, r)
+            ok('other staff unaffected (still on)', sql("select can_change_password from profiles where email='kc@test'")=='t')
+            ctx.close()
+            ok('no browser errors', not [e for e in errs if not any(x in e for x in ['WebSocket','net::','status of 4'])], str(errs)[:300])
+        finally: srv.terminate(); b.close()
+    print(f"{sum(r[1] for r in results)}/{len(results)} passed")
+main()
