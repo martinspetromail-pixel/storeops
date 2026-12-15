@@ -102,6 +102,36 @@ def press(n):
 def click(w,regex):
     press(wait(lambda:find(w,regex,("ButtonControl","HyperlinkControl","MenuItemControl","TreeItemControl","SplitButtonControl","TextControl"))))
 
+BUTTONS=("ButtonControl","HyperlinkControl","MenuItemControl","TreeItemControl","SplitButtonControl","TextControl")
+LARGE=re.compile(r"extremely large size|only \d[\d,]* rows",re.I)
+
+def large_notice():
+    """OK button of Pricebook's "Message from webpage" notice for a big day ("Due to its extremely large size, only 450 rows
+    ... have been downloaded"), else None. Only that exact notice: title, wording and a single OK button must all match.
+    The PDF Report still has every row, so closing it is safe."""
+    for top in windows():
+        boxes=[top]+[n for n,d in ui.WalkControl(top,maxDepth=6) if n.ControlTypeName in ("WindowControl","PaneControl")]
+        for box in boxes:
+            if "message from webpage" not in (box.Name or "").lower(): continue
+            inner=[n for n,d in ui.WalkControl(box,maxDepth=8)]
+            if not any(LARGE.search(n.Name or "") for n in inner): continue
+            ok=[n for n in inner if n.ControlTypeName=="ButtonControl" and (n.Name or "").strip().lower()=="ok" and n.IsEnabled]
+            if len(ok)==1: return ok[0]
+    return None
+
+def run_report(w):
+    """Press Run Report without waiting for it: on a big day Pricebook opens a "Message from webpage" notice, and a plain
+    press would wait until someone closed it (the script stopped there)."""
+    wait(lambda:find(w,"Run Report",BUTTONS))
+    import threading
+    handle=w.NativeWindowHandle
+    def go():
+        try:
+            with ui.UIAutomationInitializerInThread():
+                press(find(ui.ControlFromHandle(handle),"Run Report",BUTTONS))
+        except Exception: pass
+    threading.Thread(target=go,daemon=True).start()
+
 def edits(w):
     return [n for n in nodes(w) if n.ControlTypeName=="EditControl" and "address" not in n.Name.lower() and n.IsEnabled and not n.IsOffscreen]
 
@@ -331,7 +361,7 @@ def collect(site,day,settings,log):
     try:
         dates(w,fresh,dt,log,settings)
         log("Run Report")
-        click(w,"Run Report")
+        run_report(w)
     except Exception as exc:
         log("Date step paused | "+(str(exc) if isinstance(exc,(Stop,RuntimeError)) else type(exc).__name__))
         if not settings.get("interactive"): raise
@@ -353,6 +383,7 @@ def collect(site,day,settings,log):
         sent=False
         saved=False
         viewer=False
+        noticed=False
         start=time.monotonic()
         limit=120
         while True:
@@ -368,6 +399,13 @@ def collect(site,day,settings,log):
                     return data
                 return wait(downloaded,8)
             try:
+                ok=large_notice()
+                if ok:
+                    if not noticed: log("Big report notice from Pricebook: clicking OK (the PDF has every row)")
+                    noticed=True
+                    press(ok)
+                    time.sleep(1)
+                    continue
                 if not sent and not viewer:
                     if find(w,"View HTML"):
                         viewer=True
