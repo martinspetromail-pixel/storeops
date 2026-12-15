@@ -1,6 +1,6 @@
 # StoreOps — notes for Claude Code
 
-StoreOps is Martin's staff and operations PWA for his two Canadian Tire gas and convenience stores (Kincardine and Port Elgin). Netlify serves the front end (site `petrocan`) and Supabase is the backend (project `fldiqxjbjbikoahwbwox`). **Read `HANDOFF.md` first.** It covers the layout, store ids, migrations, edge functions, test suites and what was built up to v62. v65 is live (15 Dec 2026: Dec 14 work + Sales Mix auto import + tobacco/alcohol use the daily reports, migration v44zy, import log wording); the next version is **v66**. Before any deploy, check origin for other claude/* branches with newer live work and merge them first.
+StoreOps is Martin's staff and operations PWA for his two Canadian Tire gas and convenience stores (Kincardine and Port Elgin). Netlify serves the front end (site `petrocan`) and Supabase is the backend (project `fldiqxjbjbikoahwbwox`). **Read `HANDOFF.md` first.** It covers the layout, store ids, migrations, edge functions, test suites and what was built up to v62. v66 is live (15 Dec 2026: v65 = Dec 14 work + Sales Mix auto import + tobacco/alcohol use the daily reports, migration v44zy; v66 = LCBO order also downloads the LCBO website upload file, same `sku,qty` template as Beer Store); the next version is **v67**. Before any deploy, check origin for other claude/* branches with newer live work and merge them first.
 
 ## Martin's rules (always follow these)
 
