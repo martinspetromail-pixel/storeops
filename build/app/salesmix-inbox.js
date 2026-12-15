@@ -1,29 +1,33 @@
 /* StoreOps v63 — 📥 Sales reports (owner page). The work PC's Pricebook collector sends each store's Bulloch
    Sales Mix PDF for the day before (1 PM Toronto) to the salesmix-upload function (migration v44zx).
-   Received reports wait here. "Import" opens the normal Alcohol "Import sales" review with the received file:
-   the same store/date checks, duplicate checks, product matching, stock subtraction and Ordering sales as a
-   hand upload. Nothing changes stock until you press Apply there.
+   The owner asked (15 Dec) for no approval step: when the owner opens StoreOps, every received report is imported
+   automatically, oldest first (smxAutoImport): same store/date check, duplicate and overlap rules, and the same
+   matching the Alcohol review pre-fills (alcMatchSales: saved matches, singles sold from packs, best guesses);
+   unmatched items are skipped. Sales come off stock and go to Ordering. Each import is logged (import_note).
+   "Missing days" lists store-days that never arrived. A manual "Import" (with the review) is still there.
    Also: a 30-day grid (which days arrived / imported / missing), second copies for the same day (review),
    and the work PC sender keys (make one, turn one off). */
-const SMX={rows:null,devices:[],err:null,busy:false,newKey:null};
+const SMX={rows:null,devices:[],err:null,busy:false,newKey:null,auto:false,autoMsg:''};
 const smxDay=d=>new Date(d+'T12:00:00').toLocaleDateString('en-CA',{weekday:'short',month:'short',day:'numeric'});
 const smxWhen=ts=>ts?new Date(ts).toLocaleString('en-CA',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'—';
 const smxStore=id=>stores.find(s=>s.id===id)?.name||'?';
 const smxBuStores=()=>stores.filter(s=>s.business_unit).sort((a,b)=>a.name.localeCompare(b.name));
 
-async function smxLoad(){if(SMX.busy)return;SMX.busy=true;
+function smxLoad(){if(!SMX.busy)SMX.busy=smxLoadNow().finally(()=>{SMX.busy=false});return SMX.busy}
+async function smxLoadNow(){
  try{await client.rpc('storeops_salesmix_sync_imported');
   const [r,d]=await Promise.all([client.from('sales_reports').select('*').order('business_date',{ascending:false}).order('received_at',{ascending:false}).limit(500),
    client.from('salesmix_devices').select('id,name,created_at,revoked_at,last_seen_at,last_error,last_error_at').order('created_at')]);
   if(r.error)throw r.error;if(d.error)throw d.error;SMX.rows=r.data||[];SMX.devices=d.data||[];SMX.err=null}
  catch(e){SMX.err=e.message||String(e);SMX.rows=SMX.rows||[]}
- SMX.busy=false;smxDraw()}
+ smxDraw()}
 const smxWaiting=()=>(SMX.rows||[]).filter(r=>r.status==='stored'&&!r.review_of&&!r.check_error).sort((a,b)=>a.business_date.localeCompare(b.business_date)||smxStore(a.store_id).localeCompare(smxStore(b.store_id)));
 const smxReview=()=>(SMX.rows||[]).filter(r=>r.status==='review'||(r.check_error&&r.status==='stored'));
 const smxDevName=id=>SMX.devices.find(d=>d.id===id)?.name||'work PC';
 
 function renderSalesReports(){
  if(profile?.role!=='owner'){page='dashboard';return render()}
+ setTimeout(()=>smxAutoImport().catch(e=>console.warn('sales auto import',e)),0);
  $('content').innerHTML=`<div class="page-title"><div><h1>📥 Sales reports</h1><div class="muted">Daily Bulloch Sales Mix for each store, sent by the work PC every day after 1 PM · only you see this page</div></div></div><div id="smxBody"><div class="card">⏳ Loading…</div></div>`;
  smxDraw();smxLoad()}
 function smxDraw(){if(page!=='salesreports')return;const body=$('smxBody');if(!body)return;
@@ -33,8 +37,11 @@ function smxDraw(){if(page!=='salesreports')return;const body=$('smxBody');if(!b
   <td style="white-space:nowrap"><button class="btn small" onclick="smxView('${r.id}')">View</button> <button class="btn small primary" onclick="smxImport('${r.id}')">Import ›</button></td></tr>`;
  body.innerHTML=`${SMX.err?`<div class="card error">Couldn't load: ${esc(SMX.err)}. The v63 database update may not be installed yet.</div>`:''}
  <div class="card"><div class="section-title">Waiting to import${wait.length?` · ${wait.length}`:''}</div>
-  ${wait.length?`<div class="smalltext" style="margin-bottom:8px">Import oldest first. <b>Import</b> opens the usual sales import for that store with the report already loaded: check the matches, then <b>Apply</b> to take the sales off stock and add them to Ordering. Nothing changes until you apply.</div>
+  ${SMX.autoMsg?`<div class="notice" style="margin-bottom:8px">${SMX.auto?'⏳ ':'✓ '}${esc(SMX.autoMsg)}</div>`:''}
+  ${wait.length?`<div class="smalltext" style="margin-bottom:8px">These import automatically while StoreOps is open. To check one yourself first, import oldest first. <b>Import</b> opens the usual sales import for that store with the report already loaded: check the matches, then <b>Apply</b> to take the sales off stock and add them to Ordering. Nothing changes until you apply.</div>
   <div class="table-wrap"><table class="table"><thead><tr><th>Store</th><th>Sales day</th><th>Received</th><th></th></tr></thead><tbody>${wait.map(row).join('')}</tbody></table></div>`:'<div class="empty">Nothing waiting. ✓</div>'}</div>
+ ${(()=>{const miss=smxMissing();return `<div class="card" style="margin-top:14px${miss.length?';border-left:4px solid var(--warn,#d97706)':''}"><div class="section-title">Missing days${miss.length?` · ${miss.length}`:''}</div>${miss.length?`<div class="smalltext" style="margin-bottom:6px">Never arrived from the work PC. It catches up by itself when it next runs (management sign-in, unlocked); if a day stays here, use option 17 on the PC or import that day's PDF on the Alcohol page.</div><table class="table"><tbody>${miss.slice(0,60).map(m=>`<tr><td>${smxDay(m.day)}</td><td><b>${esc(m.store.name)}</b></td></tr>`).join('')}</tbody></table>${miss.length>60?`<div class="smalltext">…and ${miss.length-60} more</div>`:''}`:'<div class="empty">None. Every day since the first report arrived. ✓</div>'}</div>`})()}
+ ${(()=>{const done=(SMX.rows||[]).filter(r=>r.status==='imported').sort((a,b)=>b.business_date.localeCompare(a.business_date)||smxStore(a.store_id).localeCompare(smxStore(b.store_id))).slice(0,40);return done.length?`<div class="card" style="margin-top:14px"><div class="section-title">Import log</div>${done.map(r=>`<details class="task" style="display:block"><summary><b>${esc(smxStore(r.store_id))} · ${smxDay(r.business_date)}</b> <span class="smalltext">imported ${smxWhen(r.imported_at)}${r.import_note?' · '+esc(r.import_note.split('\n')[0]):''}</span></summary><div class="smalltext" style="white-space:pre-wrap;margin-top:6px">${esc(r.import_note||'Imported through the review screen.')}</div><button class="btn small" style="margin-top:6px" onclick="smxView('${r.id}')">View PDF</button></details>`).join('')}</div>`:''})()}
  ${rev.length?`<div class="card" style="margin-top:14px;border-left:4px solid var(--warn,#d97706)"><div class="section-title">Needs a look · ${rev.length}</div>${rev.map(smxReviewRow).join('')}</div>`:''}
  <div class="card" style="margin-top:14px"><div class="section-title">Last 30 days</div>${smxGrid()}</div>
  <div class="card" style="margin-top:14px"><div class="section-title">Work PC sender</div>
@@ -90,15 +97,69 @@ async function smxAfterImport(){window.alcSalesExpect=null;await smxLoad();const
  if(acts&&!document.getElementById('smxNext')){const b=document.createElement('button');b.id='smxNext';b.className='btn';b.textContent=n?`📥 Next report (${n} waiting)`:'📥 Back to sales reports';
   b.onclick=()=>{closeModal();if(n){const nx=smxWaiting()[0];go('salesreports');smxImport(nx.id)}else go('salesreports')};acts.prepend(b)}}
 
+/* ---------- automatic import (owner's browser) ---------- */
+async function smxStoreData(sid){const [p,e,i,a]=await Promise.all([alcRowsAll('alcohol_products',q=>q.eq('store_id',sid).order('name')),
+  alcRowsAll('alcohol_stock_events',q=>q.eq('store_id',sid).order('created_at')),alcRowsAll('alcohol_imports',q=>q.eq('store_id',sid).order('created_at',{ascending:false})),
+  alcRowsAll('alcohol_product_aliases',q=>q.eq('store_id',sid).order('alias_key'))]);return {products:p,events:e,imports:i,aliases:a,salesLines:[]}}
+async function smxImportOne(r){const name=smxStore(r.store_id);
+ const {data:blob,error}=await client.storage.from('storeops-salesmix').download(r.file_path);if(error)throw error;
+ const buf=await blob.arrayBuffer(),sha=r.sha256,pdfLines=await alcPdfLines(buf),rep=AP().parseSalesMix(pdfLines);
+ if((rep.businessUnit&&rep.businessUnit!==r.business_unit)||rep.periodStart!==r.business_date||rep.reportedEnd!==r.business_date){
+  await smxCheckFailed(r.id,`This report reads as business unit ${rep.businessUnit||'?'}, ${rep.periodStart} to ${rep.reportedEnd}, but it was sent as ${name} (${r.business_unit}) for ${r.business_date}. Not imported.`);return 'check'}
+ const keep={...ALC};let res;
+ try{Object.assign(ALC,await smxStoreData(r.store_id),{loadedFor:null});
+  if(ALC.imports.some(i=>i.file_sha256===sha)){await client.rpc('storeops_salesmix_sync_imported');return 'done'}
+  const overl=ALC.imports.find(i=>i.kind==='sales_mix'&&i.affects_stock&&i.period_start<=rep.periodEnd&&i.period_end>=rep.periodStart);const affects=!overl;
+  alcMatchSales(rep);
+  const lines=[],skipped=[],guessed=[];
+  for(const it of rep.items){if(it.productId&&it.ppu>0&&it.units>0){lines.push({product_id:it.productId,packs:Math.round(it.units*it.ppu*1000)/1000,alias_key:it.guess?'':it.key,packs_per_unit:it.ppu,label:it.name});if(it.guess)guessed.push(`${it.name} → ${alcProd(it.productId)?.name||'?'}`)}
+   else if(it.units>0)skipped.push(`${it.name} (${it.units})`)}
+  if(!lines.length){   // nothing to take off stock that day: still keep the day's sales for Ordering
+   let gro='';try{const g=await groSaveSales(r.store_id,sha,r.file_name,pdfLines,false);gro=g.duplicate?'':`Ordering: ${g.lines} items.`}catch(e){gro='Ordering: not saved ('+String(e.message||e).replace(/^OVERLAP:\s*/,'')+').'}
+   res=['No beer, wine or liquor to take off stock.',skipped.length?`Not matched, skipped (${skipped.length}): ${skipped.join('; ')}.`:'',gro].filter(Boolean).join('\n');
+   await client.rpc('storeops_salesmix_set_note',{p_id:r.id,p_note:res,p_done:true});return 'done'}
+  const path=`${r.store_id}/sales_mix/${sha}.pdf`;
+  const up=await client.storage.from('storeops-alcohol').upload(path,new Blob([buf],{type:'application/pdf'}),{upsert:false,contentType:'application/pdf'});
+  if(up.error&&!/exist|duplicate/i.test(up.error.message))throw new Error('Could not save the document: '+up.error.message);
+  const {data,error:e2}=await client.rpc('storeops_alcohol_apply_import',{p_store:r.store_id,p_kind:'sales_mix',p_sha:sha,p_file_name:r.file_name,p_file_path:path,p_doc_ref:null,p_period_start:rep.periodStart,p_period_end:rep.periodEnd,p_lines:lines,p_skipped:skipped.map(x=>({pos:x})),p_affects_stock:affects});
+  if(e2)throw e2;
+  let gro='';if(affects){try{const g=await groSaveSales(r.store_id,sha,r.file_name,pdfLines,false);gro=g.duplicate?'':`Ordering: ${g.lines} items.`}catch(e){gro='Ordering: not saved ('+String(e.message||e).replace(/^OVERLAP:\s*/,'')+').'}}
+  const na=(data?.not_applied||[]).length;
+  res=[`${lines.length} products ${affects?`taken off stock${na?` (${na} not counted yet, so not subtracted)`:''}`:`saved as history only: overlaps the report for ${overl.period_start} to ${overl.period_end}`}.`,
+   guessed.length?`Best-guess matches (${guessed.length}): ${guessed.join('; ')}.`:'',skipped.length?`Not matched, skipped (${skipped.length}): ${skipped.join('; ')}.`:'',gro].filter(Boolean).join('\n');
+ }finally{Object.assign(ALC,keep,{loadedFor:null})}
+ await client.rpc('storeops_salesmix_set_note',{p_id:r.id,p_note:res});await client.rpc('storeops_salesmix_sync_imported');return 'done'}
+// One run at a time: a second call (dashboard redraw, page open) waits for the running one.
+function smxAutoImport(){if(profile?.role!=='owner'||typeof alcMatchSales!=='function')return Promise.resolve(0);
+ if(!SMX.autoP)SMX.autoP=smxAutoRun().finally(()=>{SMX.autoP=null});return SMX.autoP}
+async function smxAutoRun(){
+ try{const t=+localStorage.getItem('storeops_smx_lock')||0;if(Date.now()-t<180000)return;localStorage.setItem('storeops_smx_lock',String(Date.now()))}catch(e){}
+ SMX.auto=true;let n=0,bad=0,err='';
+ try{await smxLoad();for(const r of smxWaiting()){SMX.autoMsg=`Importing ${smxStore(r.store_id)} ${smxDay(r.business_date)}…`;smxDraw();
+   try{(await smxImportOne(r))==='done'?n++:bad++}catch(e){bad++;err=e.message||String(e);console.warn('sales auto import',e)}
+   try{localStorage.setItem('storeops_smx_lock',String(Date.now()))}catch(e){}}}
+ finally{SMX.auto=false;SMX.autoMsg=n||bad?`Imported ${n} report${n===1?'':'s'} automatically${bad?`; ${bad} couldn't be${err?` (${err}; tried again next time StoreOps opens)`:' (see Needs a look)'}`:''}.`:'';try{localStorage.removeItem('storeops_smx_lock')}catch(e){}
+  await smxLoad();if(n&&page==='alcohol'&&typeof loadAlcohol==='function')loadAlcohol(true)}
+ return n}
+// Store-days that never arrived: from the first report received to the last day due (the PC sends yesterday after 1 PM; 3 PM grace).
+function smxMissing(){const main=(SMX.rows||[]).filter(r=>!r.review_of&&r.status!=='ignored');if(!main.length)return [];
+ const first=main.reduce((m,r)=>r.business_date<m?r.business_date:m,main[0].business_date);const have=new Set(main.map(r=>r.store_id+'|'+r.business_date));
+ const now=new Date(),due=new Date(now.getFullYear(),now.getMonth(),now.getDate()-(now.getHours()>=15?1:2),12);
+ const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;const out=[];
+ for(let d=new Date(first+'T12:00:00');d<=due;d.setDate(d.getDate()+1)){const day=iso(d);for(const s of smxBuStores())if(!have.has(s.id+'|'+day))out.push({store:s,day})}
+ return out.reverse()}
+
 /* ---------- owner home screen ---------- */
-async function smxDash(){if(page!=='dashboard'||profile?.role!=='owner')return;const host=$('dashTodayCard');if(!host)return;
+async function smxDash(){if(page!=='dashboard'||profile?.role!=='owner')return;
+ try{await smxAutoImport()}catch(e){console.warn('sales auto import',e)}
+ if(page!=='dashboard')return;const host=$('dashTodayCard');if(!host)return;
  const card=host.querySelector('.card');if(!card||card.querySelector('#smxDash'))return;
- const {data,error}=await client.from('sales_reports').select('id,business_date,status,review_of,received_at').order('received_at',{ascending:false}).limit(60);if(error||!data)return;
- const waiting=data.filter(r=>r.status==='stored'&&!r.review_of).length,review=data.filter(r=>r.status==='review').length;
- const last=data[0]?.received_at,stale=last&&(Date.now()-Date.parse(last))>2.5*864e5;
- if(!waiting&&!review&&!stale)return;if(card.querySelector('#smxDash'))return;
+ if(!SMX.rows)await smxLoad();if(SMX.err)return;
+ const miss=smxMissing(),problems=smxReview().length,imported=SMX.autoMsg;
+ if(!miss.length&&!problems&&!imported)return;if(card.querySelector('#smxDash'))return;
  const d=document.createElement('div');d.id='smxDash';
- d.innerHTML=`<div class="task" style="border-left:4px solid var(--brand,#2563eb)"><div class="task-main"><b>📥 ${waiting?`${waiting} daily sales report${waiting>1?'s':''} waiting to import`:review?`${review} sales report${review>1?'s':''} need a look`:'No sales report from the work PC lately'}</b><div class="task-meta">${stale?`Last one arrived ${smxWhen(last)}. Check the work PC program is running. `:''}${waiting?'Import them to update stock and Ordering.':''}</div></div><div class="task-actions"><button class="btn small" onclick="go('salesreports')">Open</button></div></div>`;
+ const ms=miss.slice(0,4).map(m=>`${m.store.name} ${smxDay(m.day)}`).join(', ')+(miss.length>4?` and ${miss.length-4} more`:'');
+ d.innerHTML=`<div class="task" style="border-left:4px solid ${miss.length||problems?'var(--warn,#d97706)':'var(--brand,#2563eb)'}"><div class="task-main"><b>📥 ${miss.length?`Sales report${miss.length>1?'s':''} missing: ${esc(ms)}`:problems?`${problems} sales report${problems>1?'s':''} need a look`:esc(imported)}</b><div class="task-meta">${miss.length?'The work PC sends them when it next runs. ':''}${imported&&(miss.length||problems)?esc(imported):''}</div></div><div class="task-actions"><button class="btn small" onclick="go('salesreports')">Open</button></div></div>`;
  card.appendChild(d)}
 if(typeof fillDashToday==='function'){const _smxToday=fillDashToday;fillDashToday=async function(){await _smxToday.apply(this,arguments);try{await smxDash()}catch(e){}}}
 
@@ -108,4 +169,4 @@ if(typeof dashSalesImport==='function'){const _smxDashImport=dashSalesImport;das
  return _smxDashImport.apply(this,arguments)};window.dashSalesImport=dashSalesImport}
 if(!ownerNav.some(n=>n[0]==='salesreports')){const i=ownerNav.findIndex(n=>n[0]==='alcohol');ownerNav.splice(i>=0?i+1:ownerNav.length,0,['salesreports','📥','Sales reports'])}
 {const _smxRender=render;render=function(){if(page==='salesreports'){$('content').classList.remove('is-home');return renderSalesReports()}return _smxRender.apply(this,arguments)}}
-Object.assign(window,{SMX,smxLoad,smxDraw,smxView,smxResolve,smxRevoke,smxNewKey,smxImport,smxCheckFailed,smxAfterImport,smxDash,renderSalesReports,render});
+Object.assign(window,{smxAutoImport,smxImportOne,smxMissing,SMX,smxLoad,smxDraw,smxView,smxResolve,smxRevoke,smxNewKey,smxImport,smxCheckFailed,smxAfterImport,smxDash,renderSalesReports,render});

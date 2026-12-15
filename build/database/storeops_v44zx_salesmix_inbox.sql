@@ -55,6 +55,7 @@ create table if not exists public.sales_reports (
  import_id uuid references public.alcohol_imports(id),
  imported_at timestamptz,
  check_error text,
+ import_note text,
  unique (store_id, report_type, business_date, sha256)
 );
 create unique index if not exists sales_reports_main_key on public.sales_reports(store_id, report_type, business_date) where review_of is null;
@@ -218,6 +219,16 @@ begin
  update public.sales_reports set check_error=nullif(left(p_error,300),'') where id=p_id;
 end $$;
 
+-- What the automatic import did (products taken off stock, best guesses, items not matched, Ordering).
+-- p_done: nothing to take off stock (no beer/wine/liquor matched that day) but the day is handled.
+create or replace function public.storeops_salesmix_set_note(p_id uuid, p_note text, p_done boolean default false) returns void
+language plpgsql security definer set search_path=public,pg_temp as $$
+begin
+ if not public.is_owner() then raise exception 'Owner only'; end if;
+ update public.sales_reports set import_note=left(p_note,4000) where id=p_id;
+ if p_done then update public.sales_reports set status='imported', imported_at=now(), check_error=null where id=p_id and status='stored' and review_of is null; end if;
+end $$;
+
 -- Second copy for the same day: ignore it, or use it instead of the first (only while the first isn't imported).
 create or replace function public.storeops_salesmix_resolve(p_id uuid, p_action text) returns void
 language plpgsql security definer set search_path=public,pg_temp as $$
@@ -240,8 +251,8 @@ begin
 end $$;
 
 revoke execute on function public.storeops_salesmix_add_device(text), public.storeops_salesmix_revoke_device(uuid), public.storeops_salesmix_sync_imported(),
- public.storeops_salesmix_set_check(uuid,text), public.storeops_salesmix_resolve(uuid,text) from public, anon;
+ public.storeops_salesmix_set_check(uuid,text), public.storeops_salesmix_set_note(uuid,text,boolean), public.storeops_salesmix_resolve(uuid,text) from public, anon;
 grant execute on function public.storeops_salesmix_add_device(text), public.storeops_salesmix_revoke_device(uuid), public.storeops_salesmix_sync_imported(),
- public.storeops_salesmix_set_check(uuid,text), public.storeops_salesmix_resolve(uuid,text) to authenticated;
+ public.storeops_salesmix_set_check(uuid,text), public.storeops_salesmix_set_note(uuid,text,boolean), public.storeops_salesmix_resolve(uuid,text) to authenticated;
 
 commit;

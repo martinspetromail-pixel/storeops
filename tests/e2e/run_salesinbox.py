@@ -1,6 +1,6 @@
 """v63 📥 Sales reports: daily Sales Mix PDFs sent by the work PC (salesmix-upload function, migration v44zx).
 Reports arrive through the real edge function code (tests/salesmix/harness.ts, needs deno: DENO=/path/to/deno),
-then the owner imports them through the normal Alcohol sales import."""
+then import automatically when the owner opens StoreOps (no approval step, owner asked 15 Dec)."""
 exec(open('run_e2e.py').read().split('def main():')[0])
 import hashlib, uuid
 HPORT, FPORT = 8766, 54431
@@ -51,53 +51,40 @@ def main():
             kin, pe = open(f'{EX}/Kincardine_SalesMix_2026-12-14.pdf', 'rb').read(), open(f'{EX}/PortElgin_SalesMix_2026-12-14.pdf', 'rb').read()
             r1, r2 = upload(key, '1053', '2026-12-14', kin, 'Kincardine_SalesMix_2026-12-14.pdf'), upload(key, '1083', '2026-12-14', pe, 'PortElgin_SalesMix_2026-12-14.pdf')
             ok('the work PC sends both stores (stored once each)', r1[0] == 201 and r2[0] == 201 and upload(key, '1053', '2026-12-14', kin, 'k.pdf')[0] == 200, (r1, r2))
-            happy = seed_report(KC, '1053', '2026-12-10', '/home/claude/inputs/doc.pdf', dev)
             wrong = seed_report(PE, '1083', '2026-12-11', '/tmp/pe_in/pe.pdf', dev)
+            kid = sql("select id from sales_reports where business_unit='1053' and business_date='2026-12-14'")
 
             ctx, page = new_page(b, FPORT, errs)
             page.on('dialog', lambda d: d.accept('Office PC 2') if d.type == 'prompt' else d.accept())
-            login(page, 'owner@test'); page.wait_for_selector('#smxDash', timeout=15000)
-            ok('owner home: reports waiting', '4 daily sales reports waiting to import' in page.inner_text('#smxDash'), page.inner_text('#smxDash'))
+            login(page, 'owner@test'); page.wait_for_selector('#smxDash', timeout=180000)
+            dash = page.inner_text('#smxDash')
+            ok('owner home: imports by itself and lists missing days', 'Sales reports missing:' in dash and 'Kincardine Sat, Dec 12' in dash and 'Imported 2 reports automatically' in dash, dash)
+            st = sql("select business_unit||':'||status||':'||coalesce(import_note,'') from sales_reports where business_date='2026-12-14' order by business_unit")
+            ok('synthetic reports imported without asking (no alcohol in them)', st.count(':imported:No beer, wine or liquor to take off stock.') == 2, st)
+            ok('a report that reads another date is not imported, and flagged', 'Not imported' in sql(f"select check_error from sales_reports where id='{wrong}'") and sql(f"select status from sales_reports where id='{wrong}'") == 'stored' and sql(f"select count(*) from alcohol_imports where store_id='{PE}' and period_start='2026-01-01'") == '0')
             ok('menu has Sales reports', 'salesreports' in nav_ids(page))
-            page.evaluate("go('salesreports')"); page.wait_for_selector('tr[data-smx]')
-            t = page.inner_text('#smxBody')
-            ok('page lists the 4 waiting, oldest first', page.eval_on_selector_all('tr[data-smx]', 'e=>e.map(x=>x.dataset.smx)')[:2] == [happy, wrong] and len(page.query_selector_all('tr[data-smx]')) == 4, t[:300])
-            ok('30-day grid shows received days', t.count('📥') >= 4 and 'Office PC' in t and '1053 = Kincardine' in t and '1083 = Port Elgin' in t)
 
-            # happy path: the real Kincardine report (pretend it covers Dec 10 only) through the normal import review
-            page.evaluate("()=>{const o=AP().parseSalesMix;window._psmReal=o;const ap=AP();ap.parseSalesMix=(l)=>{const r=o(l);if(r.businessUnit==='1053'){r.periodStart=r.periodEnd=r.reportedEnd='2026-12-10';r.printed='2026-12-11';r.warnings=[]}return r};window.AP=()=>ap}")
-            page.click(f'tr[data-smx="{happy}"] >> text=Import'); page.wait_for_selector('#alcSP0', timeout=60000)
-            out = page.inner_text('#modal')
-            ok('import opens with the received file for Kincardine', 'sent by Office PC' in out and '2026-12-10 to 2026-12-10' in out and 'remembered from before' in out, out[:400])
-            ok('daily report subtracts from stock by default', page.is_checked('input[value=stock]'))
-            page.click('#alcSGo'); page.wait_for_selector('text=Sales imported', timeout=20000); page.wait_for_selector('#smxNext', timeout=10000)
-            ok('after apply: offers the next report', 'Next report (3 waiting)' in page.inner_text('#smxNext'), page.inner_text('#smxNext'))
-            st = sql(f"select r.status||'|'||(r.import_id is not null)||'|'||i.period_start||'|'||i.affects_stock from sales_reports r join alcohol_imports i on i.id=r.import_id where r.id='{happy}'")
-            ok('report marked imported and linked to the stock import', st == 'imported|true|2026-12-10|true', st)
+            # the real Kincardine report, pretending it covers Dec 10 only: imported automatically when the page opens
+            page.evaluate("()=>{const o=AP().parseSalesMix;window._psmReal=o;AP().parseSalesMix=(l)=>{const r=o(l);if(r.businessUnit==='1053'&&/^2026-01/.test(r.periodStart)){r.periodStart=r.periodEnd=r.reportedEnd='2026-12-10';r.printed='2026-12-11';r.warnings=[]}return r}}")
+            happy = seed_report(KC, '1053', '2026-12-10', '/home/claude/inputs/doc.pdf', dev)
+            page.evaluate("go('salesreports')")
+            page.wait_for_function("()=>/Imported 1 report automatically/.test(document.getElementById('smxBody')?.innerText||'')", timeout=180000)
+            st = sql(f"select r.status||'|'||i.period_start||'|'||i.affects_stock from sales_reports r join alcohol_imports i on i.id=r.import_id where r.id='{happy}'")
+            ok('real report imported automatically and taken off stock', st == 'imported|2026-12-10|true', st)
+            note = sql(f"select import_note from sales_reports where id='{happy}'")
+            ok('import log says what it did', 'products taken off stock' in note and 'Ordering:' in note and 'items.' in note, note[:300])
             ok('sales lines saved and sent to Ordering', int(sql(f"select count(*) from alcohol_sales_lines l join sales_reports r on r.import_id=l.import_id where r.id='{happy}'")) > 0 and sql(f"select count(*) from grocery_sales_imports where store_id='{KC}'") == '1')
-            page.click('text=Done'); page.evaluate("()=>{AP().parseSalesMix=window._psmReal}")
-
-            # wrong report: Port Elgin file that covers Jan–Dec, sent as Dec 11 → refused before anything changes
-            page.evaluate("go('salesreports')"); page.wait_for_selector(f'tr[data-smx="{wrong}"]')
-            page.click(f'tr[data-smx="{wrong}"] >> text=Import'); page.wait_for_function("()=>/Not imported/.test(document.getElementById('alcSOut')?.innerText||'')", timeout=60000)
-            ok('a report that reads another date is not imported', 'sent as Port Elgin (1083) for 2026-12-11' in page.inner_text('#alcSOut'), page.inner_text('#alcSOut')[:300])
-            page.wait_for_timeout(500)
-            ok('…and is flagged on the report', 'Not imported' in sql(f"select check_error from sales_reports where id='{wrong}'") and sql(f"select count(*) from alcohol_imports where store_id='{PE}'") == '0')
-            page.evaluate("closeModal();go('salesreports')"); page.wait_for_selector('text=Needs a look')
-            ok('…shown under Needs a look, not waiting', "didn't match" in page.inner_text('#smxBody') and not page.query_selector(f'tr[data-smx="{wrong}"]'))
-
-            # the synthetic test file: right store and day, no alcohol lines → nothing to apply
-            kid = sql("select id from sales_reports where business_unit='1053' and business_date='2026-12-14'")
-            page.click(f'tr[data-smx="{kid}"] >> text=Import'); page.wait_for_function("()=>/No beer, wine or liquor/.test(document.getElementById('alcSOut')?.innerText||'')", timeout=60000)
-            ok('synthetic file passes the store/date check (no alcohol lines in it)', 'Not imported' not in page.inner_text('#alcSOut'))
-            page.evaluate("closeModal()")
+            ok('remembered matches stay; best guesses are not remembered', sql(f"select count(*) from alcohol_product_aliases where store_id='{KC}'") == sql(f"select count(distinct alias_key) from alcohol_product_aliases where store_id='{KC}'"))
+            t = page.inner_text('#smxBody')
+            ok('page: import log, missing days and needs a look', 'Import log' in t and 'Missing days' in t and "didn't match" in t and 'Nothing waiting' in t, t[:600])
+            page.evaluate("()=>{AP().parseSalesMix=window._psmReal}")
 
             # a second, different copy for the same day goes to review; keep the first
             s3 = upload(key, '1053', '2026-12-14', kin + b'\n%rerun\n', 'Kincardine_SalesMix_2026-12-14.pdf')
             ok('a different copy for the same day is held for review', s3[0] == 409 and s3[1]['status'] == 'review', s3)
-            page.evaluate("go('salesreports')"); page.wait_for_selector('text=a second, different copy arrived')
+            page.evaluate("go('salesreports')"); page.wait_for_selector('text=a second, different copy arrived', timeout=30000)
             page.click('text=Keep first'); page.wait_for_function("()=>!/second, different copy/.test(document.getElementById('smxBody').innerText)", timeout=10000)
-            ok('keep first: the second copy is set aside', sql(f"select status from sales_reports where id='{s3[1]['report_id']}'") == 'ignored' and sql(f"select status from sales_reports where id='{kid}'") == 'stored')
+            ok('keep first: the second copy is set aside', sql(f"select status from sales_reports where id='{s3[1]['report_id']}'") == 'ignored' and sql(f"select status from sales_reports where id='{kid}'") == 'imported')
 
             # sender keys
             page.click('text=+ New sender key'); page.wait_for_selector('#smxKey')
@@ -109,11 +96,6 @@ def main():
             page.click(f"button[onclick=\"smxRevoke('{nid}')\"]"); page.wait_for_timeout(1000)
             ok('turn off: the key stops working', post('/functions/v1/salesmix-upload?action=ping', b'{}', {'X-StoreOps-Device': newkey})[0] == 401)
 
-            # dashboard "sales report due → Import" uses a waiting report
-            page.evaluate("go('dashboard')"); page.wait_for_timeout(800)
-            page.evaluate(f"dashSalesImport('{PE}')"); page.wait_for_selector('#smxFrom', timeout=20000)
-            ok('dashboard Import opens the waiting Port Elgin report', 'Port Elgin' in page.inner_text('#smxFrom'), page.inner_text('#smxFrom'))
-            page.evaluate("closeModal()")
             ctx.close()
 
             # staff: no menu item, no rows, no files

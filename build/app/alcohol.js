@@ -323,13 +323,7 @@ async function alcSalesRead(preset){
   const last=alcLastSales();let gap='';
   if(last&&r.periodStart>alcNextDay(last.period_end)&&r.periodStart>last.period_end)gap=`<div class="error">⚠ Gap: the last report applied to stock ended ${last.period_end}, but this one starts ${r.periodStart}. Sales from ${alcNextDay(last.period_end)} to the day before ${r.periodStart} would never come off stock, so stock will read too high. Run the Bulloch report from <b>${alcNextDay(last.period_end)}</b> to ${r.periodEnd} instead.</div>`;
   const overl=ALC.imports.find(i=>i.kind==='sales_mix'&&i.affects_stock&&i.period_start<=r.periodEnd&&i.period_end>=r.periodStart);
-  const aliasMap=new Map(ALC.aliases.filter(a=>a.source==='pos').map(a=>[a.alias_key,a]));
-  const active=ALC.products.filter(p=>p.active);const countedIds=new Set(ALC.events.filter(e=>(e.event_type==='opening'||e.event_type==='adjustment')&&!e.reason).map(e=>e.product_id));
-  r.items.forEach(it=>{const a=aliasMap.get(it.key);if(a&&ALC.products.some(p=>p.id===a.product_id)){const x=alcResolve(a.product_id,alcN(a.packs_per_unit));it.productId=x.pid;it.ppu=x.ppu;it.auto='saved match'+alcPpuLabel(x.ppu)}
-  else{const seen=new Set();const raw=AP().suggestProducts(it.name,active,8,countedIds);it.confident=AP().confidentMatch(it.name,raw);it.suggest=raw.map(s=>{const x=alcResolve(s.p.id,s.packsPerUnit);return {p:alcProd(x.pid),packsPerUnit:x.ppu,via:x.from,score:s.score}}).filter(s=>!seen.has(s.p.id)&&seen.add(s.p.id)).slice(0,6);
-   // Pre-select when the best match is a single sold out of a pack: that pairing is deliberate, not a guess.
-   const top=it.suggest[0],second=it.suggest[1];if(top&&top.via&&(!second||top.score-second.score>=1)){it.productId=top.p.id;it.ppu=top.packsPerUnit;it.auto='single sold from pack'+alcPpuLabel(top.packsPerUnit)}
-   else if(top&&it.confident){it.productId=top.p.id;it.ppu=top.packsPerUnit;it.auto='best match — please check';it.guess=true}else{it.productId='';it.ppu=1}}});
+  alcMatchSales(r);
   window.alcSales={r,sha,file,days,pdfLines};
   // v44zn: a report that ends today (or later) only has part of today's sales; the next report would start tomorrow and the
   // rest of today would never come off stock. So it can't be applied to stock: run it ending yesterday instead.
@@ -353,6 +347,17 @@ async function alcSalesRead(preset){
    $('alcSU'+i).value=x.ppu}});
   $('alcSGo').disabled=false;$('alcSGo').textContent='Apply import';$('alcSGo').onclick=alcSalesApply;
  }catch(e){$('alcSOut').innerHTML=esc(e.message);$('alcSGo').disabled=false}
+}
+// Match each POS line to a product the way the review screen pre-fills it (v63: also used by the automatic import).
+// it.auto = why; it.guess = best guess only (not remembered unless the owner applies it in the review).
+function alcMatchSales(r){
+  const aliasMap=new Map(ALC.aliases.filter(a=>a.source==='pos').map(a=>[a.alias_key,a]));
+  const active=ALC.products.filter(p=>p.active);const countedIds=new Set(ALC.events.filter(e=>(e.event_type==='opening'||e.event_type==='adjustment')&&!e.reason).map(e=>e.product_id));
+  r.items.forEach(it=>{const a=aliasMap.get(it.key);if(a&&ALC.products.some(p=>p.id===a.product_id)){const x=alcResolve(a.product_id,alcN(a.packs_per_unit));it.productId=x.pid;it.ppu=x.ppu;it.auto='saved match'+alcPpuLabel(x.ppu)}
+  else{const seen=new Set();const raw=AP().suggestProducts(it.name,active,8,countedIds);it.confident=AP().confidentMatch(it.name,raw);it.suggest=raw.map(s=>{const x=alcResolve(s.p.id,s.packsPerUnit);return {p:alcProd(x.pid),packsPerUnit:x.ppu,via:x.from,score:s.score}}).filter(s=>!seen.has(s.p.id)&&seen.add(s.p.id)).slice(0,6);
+   // Pre-select when the best match is a single sold out of a pack: that pairing is deliberate, not a guess.
+   const top=it.suggest[0],second=it.suggest[1];if(top&&top.via&&(!second||top.score-second.score>=1)){it.productId=top.p.id;it.ppu=top.packsPerUnit;it.auto='single sold from pack'+alcPpuLabel(top.packsPerUnit)}
+   else if(top&&it.confident){it.productId=top.p.id;it.ppu=top.packsPerUnit;it.auto='best match — please check';it.guess=true}else{it.productId='';it.ppu=1}}});
 }
 // Ask the AI to match the POS names still on "skip" against this store's price list. Results are filled in for the owner to check.
 async function alcAiMatch(){const S=window.alcSales;if(!S)return;const r=S.r;const btn=$('alcAiBtn'),msgEl=$('alcAiMsg');
