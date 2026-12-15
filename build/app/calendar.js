@@ -18,6 +18,10 @@ function calAddDays(d,n){const x=new Date(d+'T12:00:00Z');x.setUTCDate(x.getUTCD
 function calDow(d){return new Date(d+'T12:00:00Z').getUTCDay()}
 function calWeekStart(d){return calAddDays(d,-calDow(d))}
 function calStoreOk(id){return selectedStoreId==='ALL'||id===selectedStoreId}
+/* v63: paydays shown on the calendars as a green box with 💲 */
+function calIsPayday(d){return typeof PAY!=='undefined'&&!!PAY.isPayday&&PAY.isPayday(d)}
+function calPayNum(d){return `<div class="cal-num">${Number(d.slice(8))}${calIsPayday(d)?' <span class="cal-pay" title="Payday">💲<span class="cal-pay-lbl"> Payday</span></span>':''}</div>`}
+const CAL_PAYBAR='<div class="cal-paybar">💲 Payday</div>';
 function calLocalDate(ts){return ts?dateISO(new Date(ts)):''}
 // Does a calendar event happen on this date?
 function calOccurs(ev,date){
@@ -74,14 +78,14 @@ function calMonthHtml(y,m){
  const first=`${calState.month}-01`,start=calWeekStart(first),today=dateISO();let cells='';
  const lastDay=new Date(Date.UTC(y,m,0)).toISOString().slice(0,10),end=calAddDays(calWeekStart(lastDay),6);
  for(let d=start;d<=end;d=calAddDays(d,1)){const items=calItems(d),inMonth=d.slice(0,7)===calState.month;
-  cells+=`<div class="cal-cell ${inMonth?'':'cal-out'} ${d===today?'cal-today':''}" onclick="calDayModal('${d}')"><div class="cal-num">${Number(d.slice(8))}</div>${items.slice(0,3).map(i=>calChip(i,true)).join('')}${items.length>3?`<div class="cal-more">+${items.length-3} more</div>`:''}</div>`}
+  cells+=`<div class="cal-cell ${inMonth?'':'cal-out'} ${d===today?'cal-today':''} ${calIsPayday(d)?'cal-payday':''}" onclick="calDayModal('${d}')">${calPayNum(d)}${items.slice(0,3).map(i=>calChip(i,true)).join('')}${items.length>3?`<div class="cal-more">+${items.length-3} more</div>`:''}</div>`}
  return `<div class="cal-grid">${CAL_DOW.map(d=>`<div class="cal-head">${d}</div>`).join('')}${cells}</div>`}
 function calAgendaHtml(){
  const today=dateISO();let html='';
  const overdue=[];for(let d=calAddDays(today,-14);d<today;d=calAddDays(d,1))for(const it of calItems(d))if(it.overdue&&it.kind==='event')overdue.push([d,it]);
  if(overdue.length)html+=`<div class="cal-day"><div class="cal-day-title" style="color:var(--bad)">⚠ Not done yet</div>${overdue.map(([d,it])=>`<div onclick="calDayModal('${d}')" style="cursor:pointer">${calChip({...it,title:`${it.title} (${calFmt(d)})`})}</div>`).join('')}</div>`;
- for(let i=0;i<21;i++){const d=calAddDays(today,i),items=calItems(d);if(!items.length&&i>0)continue;
-  html+=`<div class="cal-day" onclick="calDayModal('${d}')"><div class="cal-day-title">${i===0?'Today · ':i===1?'Tomorrow · ':''}${calFmt(d)}</div>${items.length?items.map(it=>calChip(it)).join(''):'<div class="smalltext">Nothing scheduled</div>'}</div>`}
+ for(let i=0;i<21;i++){const d=calAddDays(today,i),items=calItems(d),pay=calIsPayday(d);if(!items.length&&!pay&&i>0)continue;
+  html+=`<div class="cal-day" onclick="calDayModal('${d}')"><div class="cal-day-title">${i===0?'Today · ':i===1?'Tomorrow · ':''}${calFmt(d)}</div>${pay?CAL_PAYBAR:''}${items.length||pay?items.map(it=>calChip(it)).join(''):'<div class="smalltext">Nothing scheduled</div>'}</div>`}
  return `<div class="cal-agenda">${html}</div>`}
 function calFmt(d){return new Date(d+'T12:00:00Z').toLocaleDateString('en-CA',{weekday:'short',month:'short',day:'numeric',timeZone:'UTC'})}
 function calMove(n){let [y,m]=calState.month.split('-').map(Number);m+=n;if(m<1){m=12;y--}if(m>12){m=1;y++}calState.month=`${y}-${String(m).padStart(2,'0')}`;calSave();renderCalendar()}
@@ -91,7 +95,7 @@ function calToggle(k){calState.show[k]=!calState.show[k];calSave();calDraw()}
 function calDayModal(date){
  const items=calItems(date);const owner=isMgr();
  const byStore=stores.filter(s=>calStoreOk(s.id)).map(s=>[s,items.filter(i=>i.store_id===s.id)]);
- modal(`<h2>${calFmt(date)}</h2>${byStore.map(([s,list])=>`<div class="cal-store-block" style="border-left-color:${calStoreColor(s.id)}"><div class="section-title" style="margin:0 0 6px">${esc(s.name)}</div>
+ modal(`<h2>${calFmt(date)}</h2>${calIsPayday(date)?CAL_PAYBAR:''}${byStore.map(([s,list])=>`<div class="cal-store-block" style="border-left-color:${calStoreColor(s.id)}"><div class="section-title" style="margin:0 0 6px">${esc(s.name)}</div>
   ${list.length?list.map(it=>calDetail(it,date,owner)).join(''):'<div class="smalltext">Nothing scheduled.</div>'}</div>`).join('')}
   <div class="modal-actions"><button class="btn" onclick="closeModal()">Close</button>${owner?`<button class="btn primary" onclick="calEventModal(null,'${date}')">+ Add on this day</button>`:''}</div>`)}
 function calDetail(it,date,owner){const t=CAL_TYPES[it.type];

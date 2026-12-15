@@ -16,6 +16,9 @@ def main():
     sql(f"insert into purchase_invoice_items(invoice_id,line_number,product_code,description,quantity_cases,case_cost) values('{d1}',1,'942284','BELMONT BLUE KS ON KING 25',2,152.43)")
     d0=sql(f"insert into purchase_invoices(store_id,supplier,invoice_number,invoice_date,created_by,total) values('{PE}','Core-Mark','CM4','2026-12-08','{owner}',300) returning id").split('\n')[0]
     sql(f"insert into purchase_invoice_items(invoice_id,line_number,product_code,description,quantity_cases,case_cost) values('{d0}',1,'942284','BELMONT BLUE KS ON KING 25',5,152.43)")
+    # v63: an Imperial invoice dated the count day (delivered after the count) is counted, written like the real BAT invoice.
+    dsame=sql(f"insert into purchase_invoices(store_id,supplier,invoice_number,invoice_date,created_by,total) values('{PE}','Imperial Tobacco Company Limited','2023453829','2026-12-09','{owner}',900) returning id").split('\n')[0]
+    sql(f"insert into purchase_invoice_items(invoice_id,line_number,product_code,description,pack_size,quantity_cases) values('{dsame}',1,'59300 524815','Pall Mall Smooth KS','8x25',11)")
     P=lambda n,s=None,st=PE: sql(f"select id from smoke_products where store_id='{st}' and name='{n}'"+(f" and size={s}" if s else "")+" limit 1")
     belm,belr,ldk,brk=P('Belmont King',25),P('Belmont Regular',20),P('LD Smooth King',25),P('Belmont Regular',25)
     sql(f"update smoke_products set ideal_cartons=3 where id='{ldk}'")
@@ -47,6 +50,8 @@ def main():
             ok('only Vuse items not on the list stay unmatched (12mg pods, Pro Smart devices)', all(('12mg' in n or 'Dev' in n) and 'GO ' not in n for n in vp['m']), vp['m'])
             ok('Belmont King sells ~15 packs a week (733 packs / 338 days)', abs(bw-733*7/338)<0.01, r['b'])
             ok('only the delivery after the count is added (2 cartons = 16 packs)', r['b']['del']==16, r)
+            pm=page.evaluate("(()=>{const x=tstCompute(TST.storeId),r=x.rows.find(r=>r.p.name==='Pall Mall Smooth KS 8x25');return r&&{del:r.delivered,cnt:r.counted,now:r.now,w:r.weekly}})()")
+            ok('invoice dated the count day is added (Pall Mall Smooth KS 11 cartons = 88 packs)', pm and pm['del']==88 and abs(pm['now']-max(0,pm['cnt']+88-pm['w']*days/7))<0.01, pm)
             ok('on hand now = 12 counted + 16 delivered − sales since the count', abs(r['b']['now']-max(0,12+16-bw*days/7))<0.01, [r['b'],days])
             ok('Core-Mark SKU from the newest Core-Mark invoice', r['b']['code']=='942284', r['b'])
             ok('value at cost = packs × $152.43 ÷ 8', abs(r['b']['val']-r['b']['now']*152.43/8)<0.01, r['b'])
