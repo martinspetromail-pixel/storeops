@@ -8,13 +8,6 @@ import core, testpdf
 
 H = os.environ.get("HARNESS")
 URL = (H or "") + "/functions/v1/salesmix-upload"
-_tmp = TemporaryDirectory()
-os.environ.setdefault("LOCALAPPDATA", _tmp.name)
-sys.modules["win32crypt"] = types.SimpleNamespace(CryptProtectData=lambda d, *a: d, CryptUnprotectData=lambda b, *a: (None, b))
-sys.modules["msvcrt"] = types.SimpleNamespace(locking=lambda *a: None, LK_NBLCK=0, kbhit=lambda: False, getwch=lambda: "")
-sys.modules["winreg"] = types.SimpleNamespace()
-if not hasattr(os, "add_dll_directory"):
-    os.add_dll_directory = lambda p: None
 
 
 class FakeEdge:
@@ -30,8 +23,17 @@ class FakeEdge:
 
 
 edge = FakeEdge()
-sys.modules["portal"] = types.SimpleNamespace(collect=edge.collect)
-import app  # noqa: E402  (after the stand-ins)
+if H:
+    # Only with the test harness, and never against the real reports folder or Windows settings.
+    _tmp = TemporaryDirectory()
+    os.environ["LOCALAPPDATA"] = _tmp.name
+    sys.modules["win32crypt"] = types.SimpleNamespace(CryptProtectData=lambda d, *a: d, CryptUnprotectData=lambda b, *a: (None, b))
+    sys.modules["msvcrt"] = types.SimpleNamespace(locking=lambda *a: None, LK_NBLCK=0, kbhit=lambda: False, getwch=lambda: "")
+    sys.modules["winreg"] = types.SimpleNamespace()
+    if not hasattr(os, "add_dll_directory"):
+        os.add_dll_directory = lambda p: None
+    sys.modules["portal"] = types.SimpleNamespace(collect=edge.collect)
+    import app  # noqa: E402  (after the stand-ins)
 import storeops_upload as su  # noqa: E402
 
 

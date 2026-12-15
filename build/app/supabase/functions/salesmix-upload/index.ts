@@ -88,6 +88,9 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
       return r?.status === 'ok' ? json(200, r) : reply(r);
     }
     if (action !== 'upload') return json(400, { status: 'invalid', error: 'Unknown action' });
+    // Unknown or turned-off key: answer before reading or opening the file.
+    const who = await deps.rpc('storeops_salesmix_ping', { p_token_hash: th });
+    if (who?.status !== 'ok') return reply(who);
 
     const len = Number(req.headers.get('content-length') || 0);
     if (len > MAX_BYTES + 65536) return fail(413, 'File over 10 MB');

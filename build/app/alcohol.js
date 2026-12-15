@@ -305,16 +305,19 @@ function alcImportErr(e){const m=e?.message||String(e);return m.startsWith('DUPL
 
 // ---------- Bulloch Sales Mix import (owner) ----------
 function alcSalesImportStart(){
+ window.alcSalesExpect=null;   // v63: set by the 📥 Sales reports page (salesmix-inbox.js) when it opens a received report
  modal(`<h2>Import Bulloch Sales Mix</h2><p class="smalltext">Choose the Sales Mix Report PDF for <b>${esc(alcStoreName())}</b>.${(()=>{const l=alcLastSales();return l?` <b>Run it starting ${alcNextDay(l.period_end)}</b> (the day after the last report ended) <b>and ending yesterday</b>. Skipped weeks are fine: one report can cover several weeks.`:''})()} Beer, wine and liquor lines are read automatically, matched to products, and subtracted from stock after you review them. The same file or overlapping dates cannot be imported twice.</p>
  <input type="file" id="alcSFile" accept="application/pdf,.pdf"><div id="alcSOut" class="smalltext" style="margin-top:10px"></div>
  <div class="modal-actions"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" id="alcSGo" onclick="alcSalesRead()">Read report</button></div>`);
 }
-async function alcSalesRead(){
- const file=$('alcSFile').files[0];if(!file)return toast('Choose the PDF');$('alcSGo').disabled=true;$('alcSOut').textContent='Reading PDF…';
+async function alcSalesRead(preset){
+ const file=(preset instanceof Blob?preset:null)||$('alcSFile').files[0];if(!file)return toast('Choose the PDF');$('alcSGo').disabled=true;$('alcSOut').textContent='Reading PDF…';
  try{
   const buf=await file.arrayBuffer(),sha=await alcSha256(buf);
   const dupe=ALC.imports.find(i=>i.file_sha256===sha);if(dupe)throw new Error(`⚠ This exact file was already imported (${dupe.period_start} to ${dupe.period_end}).`);
   const pdfLines=await alcPdfLines(buf);const r=AP().parseSalesMix(pdfLines);
+  const ex=window.alcSalesExpect;   // a report the work PC sent: it must be the store and day it was sent for
+  if(ex&&((r.businessUnit&&r.businessUnit!==ex.bu)||r.periodStart!==ex.date||r.reportedEnd!==ex.date)){const m=`This report reads as business unit ${r.businessUnit||'?'}, ${r.periodStart} to ${r.reportedEnd}, but it was sent as ${ex.store} (${ex.bu}) for ${ex.date}. Not imported.`;if(typeof smxCheckFailed==='function')smxCheckFailed(ex.id,m);throw new Error('⚠ '+m)}
   const store=alcStoreName(),norm=x=>String(x||'').toLowerCase().replace(/[^a-z]/g,''),other=stores.find(x=>x.id!==alcStoreId()&&norm(x.name)&&norm(r.storeName).includes(norm(x.name)));if(other&&!norm(r.storeName).includes(norm(store)))throw new Error(`This report is for ${r.storeName} (business unit ${r.businessUnit}), but ${store} is selected. Switch store first.`);
   const days=alcDays(r.periodStart,r.periodEnd);
   const last=alcLastSales();let gap='';
@@ -399,8 +402,10 @@ async function alcSalesApply(){
   if(alcOwner())alcShareAliases(lines).catch(e=>console.warn('share matches',e));
   let gro='';if(affects&&typeof groSaveSales==='function'&&window.alcSales.pdfLines){try{const g=await groSaveSales(alcStoreId(),sha,file.name,window.alcSales.pdfLines,false);gro=g.duplicate?'':`<p class="smalltext">🛒 Also saved ${g.lines} items for suggested orders (Ordering page).</p>`}catch(e){gro=`<p class="smalltext">🛒 Not saved for suggested orders: ${esc(String(e.message||e).replace(/^OVERLAP:\s*/,''))}</p>`}}
   const na=(data.not_applied||[]).length;
+  const fromInbox=!!window.alcSalesExpect;
   modal(`<h2>Sales imported</h2><p>${lines.length} products recorded${affects?`; ${data.applied} subtracted from stock`:' as sales history (stock unchanged)'}.</p>${na?`<p class="smalltext">${na} products were not subtracted because their opening count was taken during or after this report period (those sales are already reflected in the count).</p>`:''}${skipped.length?`<p class="smalltext">${skipped.length} POS items were skipped.</p>`:''}${gro}<div class="modal-actions"><button class="btn primary" onclick="closeModal()">Done</button></div>`);
   loadAlcohol(true);
+  if(fromInbox&&typeof smxAfterImport==='function')smxAfterImport();
  }catch(e){$('alcSGo').disabled=false;$('alcSGo').textContent='Apply import';toast(alcImportErr(e));$('alcSOut').insertAdjacentHTML('afterbegin',`<div class="error">${esc(alcImportErr(e))}</div>`)}
 }
 
