@@ -43,16 +43,29 @@ async function tprLoadStore(sid){
    alcRowsAll('alcohol_imports',q=>q.eq('store_id',sid).eq('kind','sales_mix').order('period_end',{ascending:false})),
    client.from('smoke_weekly').select('count_date,counts,status').eq('store_id',sid).neq('status','draft').order('count_date',{ascending:false}).limit(1).then(r=>{if(r.error)throw r.error;return r.data||[]})]);
   await Promise.all([tprLoadInvoices(),tprLoadPrograms()]);
-  TPR.stores[sid]={products:products.map(p=>({...p,aliases:p.aliases||[]})),imports,count:counts[0]||null,parsed:{},ready:true};
-  if(!TPR.chosen[sid])TPR.chosen[sid]=aprDefaultChoice(imports);
-  await tprParseChosen(sid)}
+  const all=imports.concat(await tprDailyReports(sid,imports));
+  TPR.stores[sid]={products:products.map(p=>({...p,aliases:p.aliases||[]})),imports:all,count:counts[0]||null,parsed:{},ready:true};
+  if(!TPR.chosen[sid])TPR.chosen[sid]=aprDefaultChoice(all);
+  await tprParseChosen(sid);await tprParseSince(sid)}
  catch(e){TPR.err[sid]=e.message||String(e)}
  TPR.busy[sid]=false;tprDraw(sid)}
+// v64: daily Sales Mix reports sent by the work PC (📥 Sales reports) that aren't an Alcohol import (e.g. not imported yet,
+// or a day with no beer, wine or liquor). Same shape as an alcohol_imports row; the file is in the storeops-salesmix bucket.
+async function tprDailyReports(sid,imports){
+ try{const shas=new Set(imports.map(i=>i.file_sha256));
+  const rows=await alcRowsAll('sales_reports',q=>q.eq('store_id',sid).eq('report_type','sales_mix').is('review_of',null).in('status',['stored','imported']));
+  return rows.filter(r=>!shas.has(r.sha256)).map(r=>({id:'smx:'+r.id,kind:'sales_mix',bucket:'storeops-salesmix',file_path:r.file_path,file_name:r.file_name,file_sha256:r.sha256,
+   period_start:r.business_date,period_end:r.business_date,affects_stock:false,created_at:r.received_at}))}
+ catch(e){return []}}
+// Tobacco Stock subtracts the real sales of each day since the count when that day's report is here.
+async function tprParseSince(sid){const st=TPR.stores[sid],c=st.count;if(!c)return;const today=dateISO();
+ for(const imp of st.imports)if(imp.period_start>=c.count_date&&imp.period_end<today&&!st.parsed[imp.id])await tprParseOne(sid,imp)}
 async function tprParseChosen(sid){const st=TPR.stores[sid];
- for(const id of TPR.chosen[sid]){if(st.parsed[id])continue;const imp=st.imports.find(i=>i.id===id);if(!imp?.file_path)continue;
+ for(const id of TPR.chosen[sid]){if(st.parsed[id])continue;const imp=st.imports.find(i=>i.id===id);if(!imp?.file_path)continue;await tprParseOne(sid,imp)}}
+async function tprParseOne(sid,imp){const st=TPR.stores[sid];if(!imp?.file_path)return;{const id=imp.id;
   const ck='storeops_tpr2_'+(imp.file_sha256||imp.id);let items=null;
   try{items=JSON.parse(localStorage.getItem(ck)||'null')}catch(e){}
-  if(!items){const {data,error}=await client.storage.from('storeops-alcohol').download(String(imp.file_path).split('\n')[0]);if(error)throw new Error('Could not open a stored sales report: '+error.message);
+  if(!items){const {data,error}=await client.storage.from(imp.bucket||'storeops-alcohol').download(String(imp.file_path).split('\n')[0]);if(error)throw new Error('Could not open a stored sales report: '+error.message);
    const r=AP().parseSalesAll(await alcPdfLines(await data.arrayBuffer()),{reductions:true});
    items=r.items.filter(i=>TPR_DEPT.test(i.department||'')).map(i=>({key:i.key,name:i.name,department:i.department,units:i.units,net:i.net,red:i.red||0}));
    try{localStorage.setItem(ck,JSON.stringify(items))}catch(e){}}
@@ -81,7 +94,7 @@ function tprCostMap(st){const out=new Map();
 function tprFamily(p){if(p.kind&&p.kind!=='cigarettes')return null;const t=swTokens(p.name);if(!t.length)return null;
  return t[0]==='cc'&&t.includes('next')?'cc next':t[0]}
 function tprCompute(sid){const st=TPR.stores[sid];if(!st?.ready)return null;
- const chosen=TPR.chosen[sid].map(id=>st.imports.find(i=>i.id===id)).filter(Boolean).filter(i=>st.parsed[i.id]);if(!chosen.length)return {empty:true};
+ const chosen=TPR.chosen[sid].map(id=>st.imports.find(i=>i.id===id)).filter(Boolean).filter(i=>st.parsed[i.id]).sort((a,b)=>a.period_start.localeCompare(b.period_start));if(!chosen.length)return {empty:true};
  const days=chosen.reduce((a,i)=>a+alcDays(i.period_start,i.period_end),0),perMonth=APR_MONTH/days,perWeek=7/days;
  const costs=tprCostMap(st),byP=new Map(),unmatched=new Map(),cat={},sup={},progReb=new Map(),soldP=new Map(),netP=new Map();let progTotal=0,net=0,cost=0,costedNet=0,royalty=0,cartonNet=0,cartonPacks=0,cartonCost=0,packNet=0,packPacks=0,packCost=0;
  const add=(g,k,n,c,kp)=>{const o=g[k]=g[k]||{net:0,costedNet:0,cost:0,keep:0};o.net+=n;if(c!=null){o.costedNet+=n;o.cost+=c;o.keep+=kp}};
@@ -170,7 +183,7 @@ function tprDraw(forSid){if(page!=='tobaccoprofit')return;
  const kpOf=(o,k)=>(o.net-o.cost)*(+TPR.share[k]||0)/100,marg=(o,k)=>o.net?kpOf(o,k)/o.net*100:0;
  const ct=c.cartons,sg=c.singles,ctShare=ct.packs+sg.packs?ct.packs/(ct.packs+sg.packs)*100:0;
  const head=both?`Both stores added together · ${c.stores.map(s=>`${esc(aprStoreName(s.sid))} ${s.from} to ${s.to} (${s.days} days)`).join(' · ')} · each averaged to a ${APR_MONTH}-day month`
-  :`${esc(aprStoreName(sid))} · ${c.chosen.map(i=>`${i.period_start} to ${i.period_end}`).join(' + ')} (${c.days} days) · averaged to a ${APR_MONTH}-day month`;
+  :`${esc(aprStoreName(sid))} · ${aprPeriodText(c.chosen)} (${c.days} days) · averaged to a ${APR_MONTH}-day month`;
  const counts=both?c.stores.map(s=>`${esc(aprStoreName(s.sid))}: ${s.countDate?pwDateLabel(s.countDate):'no count yet'}`).join(' · '):c.countDate?pwDateLabel(c.countDate):'no weekly tobacco count submitted yet';
  const stCol=both?'<th>Store</th>':'';
  body.innerHTML=`<div class="row" style="gap:12px;flex-wrap:wrap">${card('Tobacco sales a month',aprMoney(c.net*m),'retail, before HST')}${card('Margin (sales − cost)',aprMoney((c.gross-(c.progTotal||0))*m),c.costedNet?aprPct((c.gross-(c.progTotal||0))/c.costedNet*100)+' of costed sales':'no costs yet')}${card('Corporate share',aprMoney(c.royalty*m),`${100-TPR.share.single}% singles · ${100-TPR.share.carton}% cartons`)}${card('Rebates',aprMoney(reb+(c.progTotal||0)*m),`${TPR.prog?.programs?.length?`${aprMoney((c.progTotal||0)*m)} head office programs (est.)`:'no program summary yet'}${both?'':` · other <label>$<input type="number" min="0" step="1" value="${TPR.rebate[sid]||''}" placeholder="0" style="width:60px" onchange="tprSetRebate('${sid}',this.value)">/wk</label>`}`)}${card('You keep',aprMoney(keepAll*m),c.costedNet?aprPct(keepAll/c.costedNet*100)+' of costed sales':'',true)}</div>

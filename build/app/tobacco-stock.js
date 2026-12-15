@@ -4,7 +4,8 @@
    Core-Mark Customer First import file, and order history (an exported order counts as "on order" until a
    Core-Mark invoice for that store comes in).
    On hand now = latest submitted weekly tobacco count + Core-Mark / Imperial invoices dated on or after the count day − sales since
-   (sells a week × days since the count). Sells a week = the sales reports ticked on Tobacco Profit. */
+   (the real packs sold on days with a sales report, e.g. the daily ones from the work PC; sells a week × the other days).
+   Sells a week = the sales reports ticked on Tobacco Profit. */
 const TST={storeId:null,filter:'all',open:{},ord:null,orders:{},ordBusy:{},
  weeks:(()=>{try{return +localStorage.getItem('storeops_tob_order_weeks')||2}catch(e){return 2}})(),
  cigUom:(()=>{try{return localStorage.getItem('storeops_cm_uom_cig')||'CT'}catch(e){return 'CT'}})()};
@@ -33,6 +34,12 @@ async function tstOrderStatus(id,status,sid){sid=sid||TST.storeId;const o=(TST.o
  o.status=status;toast(status==='received'?'Marked received':'Marked not placed');tstPageDraw()}
 
 /* ---------- the numbers ---------- */
+// Real packs sold per product on the days from the count day to yesterday, from reports wholly inside those days (one per day).
+function tstRealSince(st,count,today){const sold=new Map(),days=new Set();if(!count)return {sold,days};
+ const list=st.imports.filter(i=>i.period_start>=count.count_date&&i.period_end<today&&st.parsed[i.id]).sort((a,b)=>a.period_start.localeCompare(b.period_start)||(a.bucket?1:0)-(b.bucket?1:0));
+ for(const imp of list){const ds=[];for(let d=imp.period_start;d<=imp.period_end;d=aprAddDays(d,1))ds.push(d);if(ds.some(d=>days.has(d)))continue;ds.forEach(d=>days.add(d));
+  for(const it of st.parsed[imp.id]){const {clean,carton}=tprClean(it.name);const p=swMatch(clean,null,swSizeFrom(clean),st.products);if(p)sold.set(p.id,(sold.get(p.id)||0)+it.units*(carton||1))}}
+ return {sold,days}}
 function tstCompute(sid){const st=TPR.stores[sid];if(!st?.ready)return null;
  const c=tprCompute(sid),today=dateISO(),count=st.count,costs=tprCostMap(st);
  const weekly=new Map(),price=new Map(),kpp=new Map();
@@ -49,12 +56,15 @@ function tstCompute(sid){const st=TPR.stores[sid];if(!st?.ready)return null;
   if(count&&inv.store_id===sid&&inv.invoice_date>=count.count_date&&inv.invoice_date<=today)inn.set(p.id,(inn.get(p.id)||0)+tstLinePacks(it,p))}
  const onOrd=new Map();for(const o of TST.orders[sid]||[])if(o.status==='exported')for(const l of o.lines||[])if(l.pid)onOrd.set(l.pid,(onOrd.get(l.pid)||0)+(+l.packs||0));
  const days=count?Math.max(0,tstDaysBetween(count.count_date,today)):0;
+ // v64: days since the count that have a sales report (daily from the work PC, or any report inside those days) use the real
+ // packs sold; only the other days are estimated at the weekly rate.
+ const real=tstRealSince(st,count,today),estDays=Math.max(0,days-real.days.size);
  const rows=st.products.filter(p=>p.active!==false).map(p=>{const pc=tprPC(p),w=weekly.get(p.id)||0,cnt=counted.has(p.id)?counted.get(p.id):null,got=inn.get(p.id)||0;
-  const now=cnt==null?null:Math.max(0,cnt+got-w*days/7),cc=costs.get(p.id)?.carton,wl=now==null?null:w>0?now/w:null;
+  const now=cnt==null?null:Math.max(0,cnt+got-(real.sold.get(p.id)||0)-w*estDays/7),cc=costs.get(p.id)?.carton,wl=now==null?null:w>0?now/w:null;
   return {p,pc,weekly:w,counted:cnt,delivered:got,now,weeksLeft:wl,runOut:wl==null?null:aprAddDays(today,Math.floor(wl*7)),value:now!=null&&cc?now*cc/pc:null,cost:cc??null,
    code:code.get(p.id)?.code||null,onOrder:onOrd.get(p.id)||0,price:price.get(p.id)??null,keepPP:kpp.get(p.id)??null,keep:tstKeep(p),sid}});
  const cnt1=rows.filter(r=>r.now!=null),out=cnt1.filter(r=>r.weekly>0&&r.now<=0),slow=cnt1.filter(r=>r.now>0&&(r.weekly===0||r.weeksLeft>8));
- return {c,count,days,today,rows,costs,out,slow,
+ return {c,count,days,realDays:real.days.size,today,rows,costs,out,slow,
   value:cnt1.reduce((a,r)=>a+(r.value||0),0),noValue:cnt1.filter(r=>r.value==null&&r.now>0).length,
   cartons:cnt1.filter(r=>(r.p.kind||'cigarettes')==='cigarettes').reduce((a,r)=>a+r.now/r.pc,0),
   week:cnt1.filter(r=>r.weekly>0&&r.now>0&&r.weeksLeft<1).length,
@@ -112,7 +122,7 @@ function tstPageDraw(){if(page!=='tobaccostock')return;const body=$('tstBody');i
  const outs=x.out.slice().sort(tstLossSort);
  const slow=x.slow.slice().sort((a,b)=>(b.value||0)-(a.value||0));
  body.innerHTML=`<div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-   <div class="smalltext">${esc(name)} · counted ${pwDateLabel(x.count.count_date)}${x.days?` (${x.days} day${x.days>1?'s':''} ago)`:' (today)'}${x.delivered?` · + ${Math.round(x.delivered)} packs delivered since`:''}${x.days&&!noSales?' · − sales since, at each product\'s weekly rate':''}</div>
+   <div class="smalltext">${esc(name)} · counted ${pwDateLabel(x.count.count_date)}${x.days?` (${x.days} day${x.days>1?'s':''} ago)`:' (today)'}${x.delivered?` · + ${Math.round(x.delivered)} packs delivered since`:''}${x.days?(x.realDays>=x.days?` · − sales since, from the daily sales reports`:x.realDays?` · − sales since: ${x.realDays} of ${x.days} day${x.days>1?'s':''} from the daily sales reports, the rest at each product's weekly rate`:!noSales?' · − sales since, at each product\'s weekly rate':''):''}</div>
    <button class="btn primary" onclick="tstOrderOpen('${sid}')">🛒 Build Core-Mark order</button></div>
   ${noSales?`<div class="notice" style="margin-bottom:10px">No sales reports ticked for ${esc(name)}, so weekly sales, weeks left and the order can't be worked out. Tick reports on Tobacco Profit (Sales reports used), or import a Bulloch Sales Mix report on the Alcohol page.</div>`:''}
   <div class="row" style="gap:10px;flex-wrap:wrap">

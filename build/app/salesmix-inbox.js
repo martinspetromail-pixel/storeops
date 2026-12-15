@@ -124,8 +124,8 @@ async function smxImportOne(r){const name=smxStore(r.store_id);
   const {data,error:e2}=await client.rpc('storeops_alcohol_apply_import',{p_store:r.store_id,p_kind:'sales_mix',p_sha:sha,p_file_name:r.file_name,p_file_path:path,p_doc_ref:null,p_period_start:rep.periodStart,p_period_end:rep.periodEnd,p_lines:lines,p_skipped:skipped.map(x=>({pos:x})),p_affects_stock:affects});
   if(e2)throw e2;
   let gro='';if(affects){try{const g=await groSaveSales(r.store_id,sha,r.file_name,pdfLines,false);gro=g.duplicate?'':`Ordering: ${g.lines} items.`}catch(e){gro='Ordering: not saved ('+String(e.message||e).replace(/^OVERLAP:\s*/,'')+').'}}
-  const na=(data?.not_applied||[]).length;
-  res=[`${lines.length} products ${affects?`taken off stock${na?` (${na} not counted yet, so not subtracted)`:''}`:`saved as history only: overlaps the report for ${overl.period_start} to ${overl.period_end}`}.`,
+  const nap=data?.not_applied||[],na=nap.length,nLate=nap.filter(x=>/after/.test(x.reason||'')).length;
+  res=[`${lines.length} products ${affects?`taken off stock${na?` (${[na-nLate?`${na-nLate} not counted yet`:'',nLate?`${nLate} counted on or after this day`:''].filter(Boolean).join(', ')}, so not subtracted)`:''}`:`saved as history only: overlaps the report for ${overl.period_start} to ${overl.period_end}`}.`,
    guessed.length?`Best-guess matches (${guessed.length}): ${guessed.join('; ')}.`:'',skipped.length?`Not matched, skipped (${skipped.length}): ${skipped.join('; ')}.`:'',gro].filter(Boolean).join('\n');
  }finally{Object.assign(ALC,keep,{loadedFor:null})}
  await client.rpc('storeops_salesmix_set_note',{p_id:r.id,p_note:res});await client.rpc('storeops_salesmix_sync_imported');return 'done'}

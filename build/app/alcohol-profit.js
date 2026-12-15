@@ -11,6 +11,8 @@ const aprMoney=v=>(v<0?'−':'')+'$'+Math.abs(Math.round(v)).toLocaleString('en-
 const aprPct=v=>Number.isFinite(v)?(Math.round(v*10)/10).toFixed(1)+'%':'—';
 const aprIs30=(pName,posName)=>/(^|[^\d])30\s*x\s*\d/i.test(pName||'')||/30x\d|\d30cn|30\s*pk/i.test(posName||'');
 const aprSupLabel={beer_store:'Beer Store',lcbo:'LCBO',other:'Other suppliers'};
+// Several daily reports read as one range: "14 daily reports, Dec 1 to Dec 14".
+const aprPeriodText=ch=>ch.length>3?`${ch.length} reports, ${ch[0].period_start} to ${ch.at(-1).period_end}`:ch.map(i=>`${i.period_start} to ${i.period_end}`).join(' + ');
 const aprAddDays=(iso,n)=>new Date(Date.parse(iso+'T12:00:00Z')+n*86400000).toISOString().slice(0,10);
 // Run-out date: stock is right as of the day after the last sales report, then sells at the weekly rate.
 const aprRunOut=r=>r.counted&&r.asOf&&r.weekly>0&&r.stock>0?aprAddDays(r.asOf,Math.floor(r.stock/r.weekly*7)):null;
@@ -34,7 +36,11 @@ async function aprLoadStore(sid){
  APR.busy[sid]=false;aprDraw()}
 // Default: the report covering the most days among those ending in the last 45 days, plus any later reports that start after it.
 function aprDefaultChoice(imports){const withFile=imports.filter(i=>i.file_path&&i.period_start&&i.period_end);if(!withFile.length)return [];
- const latestEnd=withFile.map(i=>i.period_end).sort().at(-1);const cut=new Date(Date.parse(latestEnd+'T12:00:00Z')-45*alcDay).toISOString().slice(0,10);
+ const latestEnd=withFile.map(i=>i.period_end).sort().at(-1);
+ // v64: daily reports from the work PC: once there are 7+ one-day reports in the last 28 days, use exactly those (one per day).
+ const from28=aprAddDays(latestEnd,-27),seen=new Set();
+ const daily=withFile.filter(i=>i.period_start===i.period_end&&i.period_start>=from28).sort((a,b)=>a.period_start.localeCompare(b.period_start)).filter(i=>!seen.has(i.period_start)&&seen.add(i.period_start));
+ if(daily.length>=7)return daily.map(i=>i.id);const cut=new Date(Date.parse(latestEnd+'T12:00:00Z')-45*alcDay).toISOString().slice(0,10);
  const recent=withFile.filter(i=>i.period_end>=cut).sort((a,b)=>alcDays(b.period_start,b.period_end)-alcDays(a.period_start,a.period_end));
  const pick=[recent[0]];for(const i of withFile.slice().sort((a,b)=>a.period_start.localeCompare(b.period_start)))if(i.period_start>pick.at(-1).period_end)pick.push(i);
  return pick.map(i=>i.id)}
@@ -49,7 +55,7 @@ async function aprParseChosen(sid){const st=APR.stores[sid];
 
 /* ---------- the numbers ---------- */
 function aprCompute(sid){const st=APR.stores[sid];if(!st?.ready)return null;
- const chosen=APR.chosen[sid].map(id=>st.imports.find(i=>i.id===id)).filter(Boolean).filter(i=>st.parsed[i.id]);if(!chosen.length)return {empty:true};
+ const chosen=APR.chosen[sid].map(id=>st.imports.find(i=>i.id===id)).filter(Boolean).filter(i=>st.parsed[i.id]).sort((a,b)=>a.period_start.localeCompare(b.period_start));if(!chosen.length)return {empty:true};
  const days=chosen.reduce((a,i)=>a+alcDays(i.period_start,i.period_end),0),perMonth=APR_MONTH/days,perWeek=7/days,rate=APR.rate/100;
  const prod=new Map(st.products.map(p=>[p.id,p])),alias=new Map(st.aliases.map(a=>[a.alias_key,a]));
  const byP=new Map(),unmatched=new Map();let net=0,cost=0,costedNet=0,royalty=0,exempt=0;
@@ -156,7 +162,7 @@ function aprDraw(){if(page!=='alcoholprofit')return;const cmp=$('aprCompare'),bo
  const slowVal=c.slow.reduce((a,x)=>a+x.value,0);
  const s30=rows.filter(r=>r.is30),s30Net=s30.reduce((a,r)=>a+r.monthNet,0),thirtyKeep=s30.reduce((a,r)=>a+r.monthKeep,0);
  const head=both?`Both stores added together · ${c.stores.map(s=>`${esc(aprStoreName(s.id))} ${s.from} to ${s.to} (${s.days} days)`).join(' · ')} · each averaged to a ${APR_MONTH}-day month · stock at cost now ${aprMoney(c.stockValue)}${c.uNet?` · ${aprMoney(c.uNet)}/mo of sales has no cost yet (below)`:''}. To change which reports are used, open a store's tab.`
-  :`${esc(aprStoreName(sid))} · ${c.chosen.map(i=>`${i.period_start} to ${i.period_end}`).join(' + ')} (${c.days} days) · averaged to a ${APR_MONTH}-day month · stock at cost now ${aprMoney(c.stockValue)}${c.uNet?` · ${aprMoney(c.uNet*m)}/mo of sales has no cost yet (below)`:''}`;
+  :`${esc(aprStoreName(sid))} · ${aprPeriodText(c.chosen)} (${c.days} days) · averaged to a ${APR_MONTH}-day month · stock at cost now ${aprMoney(c.stockValue)}${c.uNet?` · ${aprMoney(c.uNet*m)}/mo of sales has no cost yet (below)`:''}`;
  const stCol=both?'<th>Store</th>':'',stTd=x=>both?`<td class="smalltext">${esc(x.store)}</td>`:'';
  body.innerHTML=`${aprCards(c)}
  <div class="smalltext" style="margin-top:8px">${head}</div>
