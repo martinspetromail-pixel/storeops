@@ -299,7 +299,10 @@ async function alcPdfLines(buf){
 async function alcUploadDoc(kind,sha,file){
  const ext=(file.name.split('.').pop()||'bin').toLowerCase().replace(/[^a-z0-9]/g,'').slice(0,5);const path=`${alcStoreId()}/${kind}/${sha}.${ext}`;
  const {error}=await client.storage.from('storeops-alcohol').upload(path,file,{upsert:false,contentType:file.type||'application/octet-stream'});
- if(error&&!/exist|duplicate/i.test(error.message))throw new Error('Could not save the document: '+error.message);return path;
+ if(error&&!/exist|duplicate/i.test(error.message)){
+  if(/row-level security|unauthori[sz]ed|jwt/i.test(error.message)){const {data}=await client.auth.getSession();if(!data?.session)throw new Error('You are signed out on this device. Sign out, sign back in, then attach the document again')}
+  throw new Error('Could not save the document: '+error.message)}
+ return path;
 }
 function alcImportErr(e){const m=e?.message||String(e);return m.startsWith('DUPLICATE:')?'⚠ '+m.replace('DUPLICATE:','Already imported —'):m}
 
@@ -417,9 +420,9 @@ async function alcSalesApply(){
 // ---------- Deliveries: Beer Store / LCBO (staff and owner) ----------
 function alcDeliveryStart(){
  window.alcDel={lines:[]};window.alcDelHtml=null;
- modal(`<h2>Receive delivery</h2><p class="smalltext">Attach the Beer Store bill of lading or LCBO delivery document: a PDF, or a photo of <b>every page</b>. StoreOps reads the delivery number and items; check them against what actually arrived, then confirm. The same delivery can't be received twice for ${esc(alcStoreName())}.</p>
+ modal(`<h2>Receive delivery</h2><p class="smalltext">Attach the Beer Store bill of lading or LCBO delivery document: a PDF, or a photo of <b>every page</b>. StoreOps reads the delivery number and items, so you don't need to type them; check them against what actually arrived, then confirm. The same delivery can't be received twice for ${esc(alcStoreName())}.</p>
  <div class="form-grid"><div class="field"><label>Supplier</label><select id="adKind"><option value="beer_store">Beer Store</option><option value="lcbo">LCBO</option></select></div>
- <div class="field"><label>Delivery / invoice number</label><input id="adRef" autocomplete="off" onblur="alcDelRefCheck()"></div></div>
+ <div class="field"><label>Delivery / invoice number <span class="smalltext">(optional)</span></label><input id="adRef" autocomplete="off" placeholder="Read from the document" onblur="alcDelRefCheck()"></div></div>
  <div class="field"><label>Delivery document (PDF or photos of all pages)</label><input type="file" id="adFile" accept="application/pdf,image/*" multiple onchange="alcDelFile()"></div>
  <div id="adMsg" class="smalltext"></div><div id="adLines"></div>
  <div class="toolbar" style="gap:8px;margin-top:8px"><button class="btn" onclick="alcStartScan('delivery',alcDelScanned)">📷 Scan item</button><button class="btn" onclick="alcDelSearch()">+ Add by name</button></div>
@@ -500,8 +503,10 @@ function alcDelSearch(){alcDelSnapshot();const q=prompt('Product name, UPC or LC
  const html=$('modal').innerHTML;window.alcDelHtml=html;modal(`<h2>Choose product</h2>${hits.map(p=>`<button class="btn" style="display:block;width:100%;text-align:left;margin:6px 0" onclick="alcDelRestore();alcDelAdd('${p.id}')">${esc(p.name)}<div class="smalltext">${p.supplier_packs_per_case}/case · ${esc(p.supplier_code||'')}</div></button>`).join('')}<div class="modal-actions"><button class="btn" onclick="alcDelRestore()">Back</button></div>`)}
 function alcDelAdd(id){alcDelSnapshot();const d=window.alcDel;if(d.lines.some(l=>l.product_id===id)){toast('Already in the list');return alcDelDraw()}d.lines.push({product_id:id,cases:'',loose:''});alcDelDraw();setTimeout(()=>$('adC'+(d.lines.length-1))?.focus(),50)}
 async function alcDelApply(){
- alcDelSnapshot();const d=window.alcDel,kind=$('adKind').value,ref=$('adRef').value.trim();
- if(!ref)return toast('Enter the delivery / invoice number');if(!d.pages?.length)return toast('Attach the delivery document (PDF or photos)');if(!d.lines.length)return toast('Add the items received');
+ alcDelSnapshot();const d=window.alcDel,kind=$('adKind').value;
+ if(!d.pages?.length)return toast('Attach the delivery document (PDF or photos)');
+ // v67: the number is optional. Blank (not on the document or not readable) = the document's fingerprint; the same document still can't be received twice.
+ const ref=$('adRef').value.trim()||('DOC-'+String(d.sha||'').slice(0,8).toUpperCase());if(!d.lines.length)return toast('Add the items received');
  if((d.unmatched||[]).length&&!confirm(`${d.unmatched.length} document line(s) have no product and will be skipped. Continue?`))return;
  const lines=[];for(const l of d.lines){const p=alcProd(l.product_id),c=Number(l.cases||0),x=Number(l.loose||0);
   if(!Number.isInteger(c)||c<0||x<0||!Number.isFinite(x))return toast('Quantities must be whole numbers');const packs=Math.round((c*p.supplier_packs_per_case+x)*1000)/1000;
