@@ -105,10 +105,32 @@ def click(w,regex):
 BUTTONS=("ButtonControl","HyperlinkControl","MenuItemControl","TreeItemControl","SplitButtonControl","TextControl")
 LARGE=re.compile(r"extremely large size|only \d[\d,]* rows",re.I)
 
+def _notice_win32():
+    """Windows' own view: a visible dialog window (#32770) whose text says "extremely large size" / "only 450 rows" and
+    that has exactly one OK button. Clicks it by posting the button's command to the dialog, which can't get stuck
+    waiting on Pricebook. Returns True if one was closed."""
+    try: import win32gui,win32con
+    except ImportError: return False
+    tops=[]
+    win32gui.EnumWindows(lambda h,_:tops.append(h) or True,None)
+    for h in tops:
+        try:
+            if win32gui.GetClassName(h)!="#32770" or not win32gui.IsWindowVisible(h): continue
+            kids=[]
+            try: win32gui.EnumChildWindows(h,lambda c,_:kids.append(c) or True,None)
+            except Exception: pass
+            if not LARGE.search(" ".join(win32gui.GetWindowText(c) for c in kids)): continue
+            oks=[c for c in kids if win32gui.GetClassName(c)=="Button" and win32gui.GetWindowText(c).replace("&","").strip().lower()=="ok"]
+            if len(oks)!=1: continue
+            win32gui.PostMessage(h,win32con.WM_COMMAND,win32gui.GetDlgCtrlID(oks[0])&0xFFFF,oks[0])
+            return True
+        except Exception: continue
+    return False
+
 def large_notice():
     """OK button of Pricebook's "Message from webpage" notice for a big day ("Due to its extremely large size, only 450 rows
-    ... have been downloaded"), else None. Only that exact notice: title, wording and a single OK button must all match.
-    The PDF Report still has every row, so closing it is safe."""
+    ... have been downloaded"), else None, as UI Automation sees it. Only that exact notice: title, wording and a single
+    OK button must all match. The PDF Report still has every row, so closing it is safe."""
     for top in windows():
         boxes=[top]+[n for n,d in ui.WalkControl(top,maxDepth=6) if n.ControlTypeName in ("WindowControl","PaneControl")]
         for box in boxes:
@@ -119,18 +141,30 @@ def large_notice():
             if len(ok)==1: return ok[0]
     return None
 
-def run_report(w):
-    """Press Run Report without waiting for it: on a big day Pricebook opens a "Message from webpage" notice, and a plain
-    press would wait until someone closed it (the script stopped there)."""
-    wait(lambda:find(w,"Run Report",BUTTONS))
+def close_notice():
+    """Close Pricebook's big-report notice if it is open. True if it was there."""
+    if _notice_win32(): return True
+    ok=large_notice()
+    if not ok: return False
+    import threading
+    threading.Thread(target=lambda:_quiet(press,ok),daemon=True).start()
+    return True
+
+def _quiet(fn,*a):
+    try:
+        with ui.UIAutomationInitializerInThread(): fn(*a)
+    except Exception: pass
+
+def press_later(w,regex):
+    """Press a Pricebook button without waiting for it. A plain press waits until the page is done, and while Pricebook's
+    "Message from webpage" notice is open that never happens (the script stopped there)."""
     import threading
     handle=w.NativeWindowHandle
-    def go():
-        try:
-            with ui.UIAutomationInitializerInThread():
-                press(find(ui.ControlFromHandle(handle),"Run Report",BUTTONS))
-        except Exception: pass
-    threading.Thread(target=go,daemon=True).start()
+    threading.Thread(target=lambda:_quiet(lambda:press(find(ui.ControlFromHandle(handle),regex,BUTTONS))),daemon=True).start()
+
+def run_report(w):
+    wait(lambda:find(w,"Run Report",BUTTONS))
+    press_later(w,"Run Report")
 
 def edits(w):
     return [n for n in nodes(w) if n.ControlTypeName=="EditControl" and "address" not in n.Name.lower() and n.IsEnabled and not n.IsOffscreen]
@@ -384,6 +418,8 @@ def collect(site,day,settings,log):
         saved=False
         viewer=False
         noticed=False
+        ran=time.monotonic()
+        quiet=0
         start=time.monotonic()
         limit=120
         while True:
@@ -399,12 +435,19 @@ def collect(site,day,settings,log):
                     return data
                 return wait(downloaded,8)
             try:
-                ok=large_notice()
-                if ok:
-                    if not noticed: log("Big report notice from Pricebook: clicking OK (the PDF has every row)")
+                # A big day: Pricebook says only 450 rows were downloaded. OK first, then PDF Report (it has every row).
+                if close_notice():
+                    if not noticed: log("Big report notice from Pricebook: clicked OK (the PDF has every row)")
                     noticed=True
-                    press(ok)
-                    time.sleep(1)
+                    quiet=0
+                    if sent and not viewer: sent=False   # PDF Report pressed while the notice was up: press it again
+                    start=time.monotonic()
+                    time.sleep(1.5)
+                    continue
+                quiet+=1
+                # Let the report finish loading first, so the notice (if any) is up before PDF Report is pressed.
+                if not sent and not viewer and (time.monotonic()-ran<10 or quiet<4):
+                    time.sleep(.7)
                     continue
                 if not sent and not viewer:
                     if find(w,"View HTML"):
@@ -421,7 +464,7 @@ def collect(site,day,settings,log):
                             log("Opening PDF Report")
                             start=time.monotonic()
                             limit=25 if settings.get("interactive") else 90
-                            press(button)
+                            press_later(w,"PDF Report")
                 if (sent or viewer) and not saved:
                     button=save()
                     if button:

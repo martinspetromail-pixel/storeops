@@ -2,7 +2,7 @@
 with its own OK so the run carries on, and Run Report must not wait for the page (the notice blocked it)."""
 from types import SimpleNamespace as NS
 from unittest.mock import patch
-import sys, types, unittest, threading
+import contextlib, sys, types, unittest, threading
 
 TEXT = ("Due to its extremely large size, only 450 rows of the total rows in your report have been downloaded.  You can "
         "return to the Options tab, narrow your report options, and rerun the report; or you can click on the link at the "
@@ -29,7 +29,7 @@ def load(roots):
     ui.GetRootControl = lambda: NS(GetChildren=lambda: roots)
     ui.WalkControl = walk
     ui.PatternId = NS(InvokePattern=1)
-    ui.UIAutomationInitializerInThread = lambda: NS(__enter__=lambda s: s, __exit__=lambda *a: False)
+    ui.UIAutomationInitializerInThread = contextlib.nullcontext
     ui.ControlFromHandle = lambda h: roots[0]
     stubs = {'uiautomation': ui, 'downloads': NS(snapshot=None, match=None), 'core': NS(STORES={}, verify=None)}
     with patch.dict(sys.modules, stubs):
@@ -64,9 +64,53 @@ class Test(unittest.TestCase):
         gate = threading.Event()
         # The press itself blocks (as it does while Pricebook's notice is open); run_report must return anyway.
         run.GetPattern = lambda pid: NS(Invoke=lambda: gate.wait(5))
+        hit = []
+        run.GetPattern = lambda pid: NS(Invoke=lambda: hit.append(1) or gate.wait(5))
         t = threading.Thread(target=p.run_report, args=(page,)); t.start(); t.join(2)
         self.assertFalse(t.is_alive())
+        for _ in range(50):
+            if hit: break
+            threading.Event().wait(.02)
+        self.assertEqual(hit, [1])   # and Run Report really was pressed
         gate.set()
+
+
+    def test_windows_dialog_is_closed_with_its_ok(self):
+        # Windows' view of the notice: a #32770 dialog with a text and one OK button (control id 2 here).
+        wins = {1: ('Chrome_WidgetWin_1', 'Edge', []), 10: ('#32770', 'Message from webpage', [11, 12, 13]),
+                11: ('Static', '', []), 12: ('Static', TEXT, []), 13: ('Button', 'OK', []),
+                20: ('#32770', 'Message from webpage', [21, 22, 23]), 21: ('Static', 'Delete this?', []), 22: ('Button', 'OK', []), 23: ('Button', 'Cancel', [])}
+        posted = []
+        g = types.ModuleType('win32gui')
+        g.EnumWindows = lambda f, x: [f(h, x) for h in (1, 20, 10)]
+        g.EnumChildWindows = lambda h, f, x: [f(c, x) for c in wins[h][2]]
+        g.GetClassName = lambda h: wins[h][0]
+        g.GetWindowText = lambda h: wins[h][1]
+        g.IsWindowVisible = lambda h: True
+        g.GetDlgCtrlID = lambda h: 2 if h == 13 else 1
+        g.PostMessage = lambda *a: posted.append(a)
+        con = types.ModuleType('win32con'); con.WM_COMMAND = 0x111
+        p = load([])
+        with patch.dict(sys.modules, {'win32gui': g, 'win32con': con}):
+            self.assertTrue(p._notice_win32())
+            self.assertEqual(posted, [(10, 0x111, 2, 13)])   # only the big-report notice, with its own OK
+            wins[12] = ('Static', 'Something else', [])
+            posted.clear()
+            self.assertFalse(p._notice_win32()); self.assertEqual(posted, [])
+
+    def test_close_notice_falls_back_to_ui_automation(self):
+        ok = c('OK', 'ButtonControl')
+        box = c('Message from webpage', 'WindowControl', [c(TEXT, 'TextControl'), ok], '#32770')
+        p = load([box])
+        with patch.dict(sys.modules, {'win32gui': None}):
+            self.assertTrue(p.close_notice())
+        for _ in range(50):
+            if ok.pressed: break
+            threading.Event().wait(.02)
+        self.assertEqual(ok.pressed, 1)
+        p2 = load([c('Edge', 'WindowControl', cls='Chrome_WidgetWin_1')])
+        with patch.dict(sys.modules, {'win32gui': None}):
+            self.assertFalse(p2.close_notice())
 
 
 if __name__ == '__main__':
