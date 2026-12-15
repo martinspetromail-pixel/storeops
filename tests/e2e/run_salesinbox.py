@@ -73,6 +73,8 @@ def main():
             ok('real report imported automatically and taken off stock', st == 'imported|2026-12-10|true', st)
             note = sql(f"select import_note from sales_reports where id='{happy}'")
             ok('import log says what it did', 'products taken off stock' in note and 'Ordering:' in note and 'items.' in note, note[:300])
+            took = sql(f"select count(*) from alcohol_stock_events e join sales_reports r on r.import_id=e.import_id where r.id='{happy}'")
+            ok('import log counts only what really came off stock', note.startswith(f'{took} products taken off stock'), (took, note[:120]))
             ok('sales lines saved and sent to Ordering', int(sql(f"select count(*) from alcohol_sales_lines l join sales_reports r on r.import_id=l.import_id where r.id='{happy}'")) > 0 and sql(f"select count(*) from grocery_sales_imports where store_id='{KC}'") == '1')
             ok('remembered matches stay; best guesses are not remembered', sql(f"select count(*) from alcohol_product_aliases where store_id='{KC}'") == sql(f"select count(distinct alias_key) from alcohol_product_aliases where store_id='{KC}'"))
             t = page.inner_text('#smxBody')

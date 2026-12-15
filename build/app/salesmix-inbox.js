@@ -125,7 +125,7 @@ async function smxImportOne(r){const name=smxStore(r.store_id);
   if(e2)throw e2;
   let gro='';if(affects){try{const g=await groSaveSales(r.store_id,sha,r.file_name,pdfLines,false);gro=g.duplicate?'':`Ordering: ${g.lines} items.`}catch(e){gro='Ordering: not saved ('+String(e.message||e).replace(/^OVERLAP:\s*/,'')+').'}}
   const nap=data?.not_applied||[],na=nap.length,nLate=nap.filter(x=>/after/.test(x.reason||'')).length;
-  res=[`${lines.length} products ${affects?`taken off stock${na?` (${[na-nLate?`${na-nLate} not counted yet`:'',nLate?`${nLate} counted on or after this day`:''].filter(Boolean).join(', ')}, so not subtracted)`:''}`:`saved as history only: overlaps the report for ${overl.period_start} to ${overl.period_end}`}.`,
+  res=[affects?`${data?.applied??(lines.length-na)} products taken off stock${na?`; ${[na-nLate?`${na-nLate} not counted yet`:'',nLate?`${nLate} counted on or after this day`:''].filter(Boolean).join(', ')}, so not subtracted`:''}.`:`${lines.length} products saved as history only: overlaps the report for ${overl.period_start} to ${overl.period_end}.`,
    guessed.length?`Best-guess matches (${guessed.length}): ${guessed.join('; ')}.`:'',skipped.length?`Not matched, skipped (${skipped.length}): ${skipped.join('; ')}.`:'',gro].filter(Boolean).join('\n');
  }finally{Object.assign(ALC,keep,{loadedFor:null})}
  await client.rpc('storeops_salesmix_set_note',{p_id:r.id,p_note:res});await client.rpc('storeops_salesmix_sync_imported');return 'done'}
