@@ -12,8 +12,8 @@
 //       the owner to look at, never replaces or adds to the first one
 //   400 invalid · 401 bad key · 403 store not set up · 413 too big · 422 the PDF's own header shows another
 //   store or date (or isn't a Sales Mix Report) · 429/503 try later (Retry-After)
-// Receiving never changes stock or orders: the owner imports each report through the normal Alcohol review,
-// which reads the whole report again in the browser.
+// This function only stores the file. The owner's app imports waiting reports automatically when the owner opens
+// StoreOps, reading the whole report again in the browser.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import * as pdfjs from 'npm:pdfjs-dist@4.10.38/legacy/build/pdf.mjs';
 const MAX_BYTES = 10 * 1024 * 1024;

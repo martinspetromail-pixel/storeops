@@ -1,8 +1,8 @@
 -- StoreOps v63 (migration v44zx): daily Bulloch Sales Mix PDFs sent by the Pricebook collector on the work PC.
 -- Additive only. The collector authenticates with a revocable device key (only its SHA-256 is stored here).
 -- Edge function `salesmix-upload` (service role) calls the storeops_salesmix_* device functions below; the owner
--- sees received reports in the app and imports them through the normal Alcohol "Import sales" review.
--- Receiving a report never changes stock or orders by itself.
+-- app imports waiting reports automatically when the owner opens StoreOps (no review step) and logs missing days.
+-- The edge function only stores files; the import itself runs in the owner's app.
 begin;
 
 -- ---------- Store business unit numbers (Canadian Tire / Bulloch "Business Unit") ----------
