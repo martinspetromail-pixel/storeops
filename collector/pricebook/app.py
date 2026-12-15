@@ -200,7 +200,7 @@ def startup(enable):
             else:
                 try: winreg.DeleteValue(key,NAME)
                 except FileNotFoundError: pass
-        log("Management sign-in startup "+("requested for this Windows account" if enable else "removed"))
+        log("Starts when you sign in to Windows (your own startup list, no admin rights needed)" if enable else "Removed from your startup list")
     except OSError:
         log("Windows blocked startup change. Check with IT. Use Start.cmd and option 5 manually.")
 
