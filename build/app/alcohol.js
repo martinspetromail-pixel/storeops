@@ -569,7 +569,7 @@ function alcOrderDraw(){
  ${shown.map(l=>{const i=lines.indexOf(l);return `<tr><td>${esc(l.p.name)}<div class="smalltext">${esc(l.p.supplier_code||'')} · ${l.p.supplier_packs_per_case}/case${sup==='beer_store'&&alcBsEq(l.p)<1?' · counts ½ to the minimum':''}${l.p.supplier==='other'?' · alternate supplier':''}</div></td><td>${esc(alcStockText(l.p,l.pl.stock))}</td><td>${l.pl.weekly}</td><td>${l.suggested}${ALC.fixedOk?` <button class="btn small" title="Set a minimum to keep on hand" onclick="alcFixedModal('${l.p.id}',true)">${l.pl.fixed?'📌 '+esc(alcFixedText(l.p)):'📌'}</button>${l.pl.raiseTo?alcRaiseHtml(l.p,l.pl,true):''}`:''}</td><td><input type="number" min="0" step="1" inputmode="numeric" value="${l.cases}" style="width:64px" onchange="alcOrdSet(${i},this.value)"></td></tr>`}).join('')||'<tr><td colspan="5">Nothing suggested for this supplier.</td></tr>'}
  </tbody></table></div>
  <div style="margin-top:8px"><b>${total} cases</b>${sup==='beer_store'&&eq!==total?` (${alcHalf(eq)} toward the minimum)`:''}${cost?` · est. product cost ${alcMoney(cost)} before tax &amp; deposit`:''}</div>
- <div class="modal-actions"><button class="btn" onclick="alcOrdAdd()">+ Add product</button><button class="btn" onclick="closeModal()">Close</button>${sup==='beer_store'?`<button class="btn" onclick="alcBeerStoreUpload()" ${total?'':'disabled'} title="Just the file for the Beer Store website">⬇ Upload file only</button>`:''}<button class="btn primary" onclick="alcDownloadOrder('${sup}')" ${total?'':'disabled'}>${sup==='beer_store'?'Download CSV + upload file':'Download CSV'}</button></div>`);
+ <div class="modal-actions"><button class="btn" onclick="alcOrdAdd()">+ Add product</button><button class="btn" onclick="closeModal()">Close</button>${ALC_UPLOAD[sup]?`<button class="btn" onclick="alcUploadFile('${sup}')" ${total?'':'disabled'} title="Just the file for the ${alcSupplierLabel[sup]} website">⬇ Upload file only</button>`:''}<button class="btn primary" onclick="alcDownloadOrder('${sup}')" ${total?'':'disabled'}>${ALC_UPLOAD[sup]?'Download CSV + upload file':'Download CSV'}</button></div>`);
 }
 function alcSetOrderDays(d){d=Number(d)||0;if(d&&!(Number.isInteger(d)&&d>=1&&d<=120))return toast('Enter 1 to 120 days');
  const edited=Object.values(window.alcOrd?.groups||{}).flat().some(l=>l.cases!==l.suggested);if(edited&&!confirm('Recalculate the order for the new number of days? Cases you changed by hand will be reset.'))return;
@@ -621,20 +621,24 @@ function alcDownloadOrder(s){
  const csv='﻿'+[head,...data].map(r=>r.map(cell).join(',')).join('\r\n');
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.download=`alcohol_order_${store.replace(/\W+/g,'_')}_${s}_${dateISO()}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1500);
  alcSaveOrder(s,g).catch(e=>toast('Order downloaded, but not saved for the delivery check: '+e.message));
- if(s==='beer_store')setTimeout(()=>alcBeerStoreUpload(),700);
+ if(ALC_UPLOAD[s])setTimeout(()=>alcUploadFile(s),700);
 }
-/* The Beer Store website's order upload: plain "sku,qty" (their download_template.csv) — no BOM, Unix line endings,
-   no blank line at the end. sku = the Beer Store code, qty = cases. The same code on two lines is added together. */
-function alcBeerStoreFile(lines){const by=new Map(),noCode=[],merged=new Set();
+/* The Beer Store and LCBO websites' order upload: the same plain "sku,qty" file (their download_template.csv) — no BOM,
+   Unix line endings, no blank line at the end. sku = the supplier code (Beer Store code / LCBO #), qty = cases.
+   The same code on two lines is added together. */
+const ALC_UPLOAD={beer_store:'beer_store_upload',lcbo:'lcbo_upload'};
+function alcUploadText(lines){const by=new Map(),noCode=[],merged=new Set();
  for(const l of lines){if(!(l.cases>0))continue;const code=String(l.p.supplier_code||'').trim();if(!code){noCode.push(l.p.name);continue}
   if(by.has(code))merged.add(code);by.set(code,(by.get(code)||0)+l.cases)}
  const text=['sku,qty',...[...by].map(([c,q])=>`${/[",\n]/.test(c)?'"'+c.replace(/"/g,'""')+'"':c},${q}`)].join('\n');
  return {text,noCode,merged:[...merged],count:by.size}}
-function alcBeerStoreUpload(){const o=window.alcOrd;if(!o)return;const r=alcBeerStoreFile(o.groups.beer_store||[]);
- if(!r.count)return toast('Nothing with a Beer Store code to upload');
- const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([r.text],{type:'text/csv'}));a.download=`beer_store_upload_${alcStoreName().replace(/\W+/g,'_')}_${dateISO()}.csv`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500);
- const warn=[r.merged.length?`code ${r.merged.join(', ')} was on two lines — cases added together`:'',r.noCode.length?`left out (no Beer Store code): ${r.noCode.slice(0,3).join(', ')}${r.noCode.length>3?'…':''}`:''].filter(Boolean);
- toast(`Beer Store upload file: ${r.count} item${r.count===1?'':'s'}`+(warn.length?' · '+warn.join(' · '):''))}
+const alcBeerStoreFile=alcUploadText;
+function alcUploadFile(sup){const o=window.alcOrd;if(!o||!ALC_UPLOAD[sup])return;const r=alcUploadText(o.groups[sup]||[]),lab=alcSupplierLabel[sup];
+ if(!r.count)return toast(`Nothing with a${sup==='lcbo'?'n LCBO #':' '+lab+' code'} to upload`);
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([r.text],{type:'text/csv'}));a.download=`${ALC_UPLOAD[sup]}_${alcStoreName().replace(/\W+/g,'_')}_${dateISO()}.csv`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500);
+ const warn=[r.merged.length?`code ${r.merged.join(', ')} was on two lines — cases added together`:'',r.noCode.length?`left out (no ${sup==='lcbo'?'LCBO #':lab+' code'}): ${r.noCode.slice(0,3).join(', ')}${r.noCode.length>3?'…':''}`:''].filter(Boolean);
+ toast(`${lab} upload file: ${r.count} item${r.count===1?'':'s'}`+(warn.length?' · '+warn.join(' · '):''))}
+function alcBeerStoreUpload(){return alcUploadFile('beer_store')}
 // Save the downloaded order so the delivery can be checked against it. Downloading again the same day replaces that day's open order.
 async function alcSaveOrder(s,g){
  if(s!=='beer_store'&&s!=='lcbo')return;
