@@ -196,13 +196,18 @@ def pending(receipts, sites, first, last):
 def reconcile(client, receipts, first, last, log=print):
     """Take what StoreOps already has (e.g. after a lost reply, or before the first backfill)."""
     n = 0
-    for r in client.receipts(first, last):
-        if r.get("report_type", REPORT) != REPORT or r.get("status") != "stored":
-            continue
-        d = date.fromisoformat(r["business_date"])
-        if not receipts.has(r["business_unit"], d):
-            receipts.add(r["business_unit"], d, dict(r, status="stored"))
-            n += 1
+    # StoreOps answers at most 400 days per question, so ask a year at a time (a start date a year or more back).
+    start, last = date.fromisoformat(str(first)), date.fromisoformat(str(last))
+    while start <= last:
+        end = min(last, start + timedelta(days=365))
+        for r in client.receipts(start, end):
+            if r.get("report_type", REPORT) != REPORT or r.get("status") != "stored":
+                continue
+            d = date.fromisoformat(r["business_date"])
+            if not receipts.has(r["business_unit"], d):
+                receipts.add(r["business_unit"], d, dict(r, status="stored"))
+                n += 1
+        start = end + timedelta(days=1)
     if n:
         log("StoreOps already had %d report(s); marked as sent." % n)
     return n

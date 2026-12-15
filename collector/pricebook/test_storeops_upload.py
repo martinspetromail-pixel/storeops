@@ -87,6 +87,16 @@ class Upload(unittest.TestCase):
         self.assertEqual(self.rows("1053", d), "stored:main")
         self.assertEqual(sql(f"select receive_count from sales_reports where business_unit='1053' and business_date='{d}'"), "1")
 
+    def test_reconcile_a_start_date_years_back(self):
+        # A whole-year (or older) start date: StoreOps answers 400 days per question, so the PC asks a year at a time.
+        old, new = date(2024, 2, 3), date(2025, 11, 20)
+        for d in (old, new):
+            self.send("1083", d, testpdf.make("1083", d))
+        Path(self.root, "fresh").mkdir()
+        rec2 = su.Receipts(Path(self.root, "fresh"))
+        self.assertGreaterEqual(su.reconcile(self.c, rec2, date(2024, 1, 1), date(2026, 12, 1), self.logs.append), 2)   # other tests add days too
+        self.assertTrue(rec2.has("1083", old) and rec2.has("1083", new))
+
     def test_new_copy_same_day_goes_to_review(self):
         d = date(2025, 3, 3)
         first = self.send("1053", d, testpdf.make("1053", d))
