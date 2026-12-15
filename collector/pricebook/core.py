@@ -2,10 +2,8 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import re, hashlib, io
 from pypdf import PdfReader
-from email.message import EmailMessage
 
 TZ=ZoneInfo("America/Toronto")
-TO="removed@example.invalid"
 STORES={"1083":"Port Elgin","1053":"Kincardine"}
 
 def now():
@@ -34,15 +32,3 @@ def verify(data,site,day):
 
 def filename(site,day):
     return STORES[site].replace(" ","")+"_SalesMix_"+str(day)+".pdf"
-
-def message(sender,files,day):
-    m=EmailMessage()
-    m["From"]=sender
-    m["To"]=TO
-    m["Subject"]="Daily Sales Mix - "+str(day)
-    m.set_content(f"Sales Mix for {day}. Attached are Port Elgin (1083) and Kincardine (1053).")
-    for site in STORES:
-        data=files[site]
-        verify(data,site,day)
-        m.add_attachment(data,maintype="application",subtype="pdf",filename=filename(site,day))
-    return m

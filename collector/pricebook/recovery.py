@@ -1,17 +1,14 @@
 from datetime import date,timedelta
 def latest(t):
+    """Last business date due at time t (Toronto): yesterday from 1 PM, else the day before."""
     return t.date()-timedelta(days=1 if t.hour>=13 else 2)
 
-def queue(root,start,t):
-    day=date.fromisoformat(start)
+def queue(receipts,sites,start,t):
+    """(day, store) still without a StoreOps receipt, oldest first. Local files never count as sent."""
+    day=date.fromisoformat(str(start))
     end=latest(t)
-    pending=[]
-    uncertain=[]
+    out=[]
     while day<=end:
-        marker=root/str(day)/"delivery.txt"
-        if not marker.exists():
-            pending.append(day)
-        elif not marker.read_text().startswith("Accepted by Gmail "):
-            uncertain.append(day)
+        out+=[(day,s) for s in sites if not receipts.has(s,day)]
         day+=timedelta(days=1)
-    return pending,uncertain
+    return out
