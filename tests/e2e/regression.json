@@ -20,7 +20,7 @@
    ],
    "errors": [],
    "text": {
-    "dashboard": "Dashboard Kincardine \u2022 2026-12-15 \ud83d\udcac Chat Open schedule 3 Active employees 0 Shif",
+    "dashboard": "Dashboard Kincardine \u2022 2026-12-16 \ud83d\udcac Chat Open schedule 3 Active employees 1 Shif",
     "invoices": "Invoices Upload originals and track approval. Staff upload permissions Save & sc",
     "alcohol": "Alcohol Inventory & Ordering Kincardine \u00b7 inventory is kept separately for each ",
     "orders": "\ud83d\uded2 Ordering Kincardine \u00b7 Core-Mark, Walmart and other suppliers \ud83d\udcc4 Import weekly s",
@@ -54,7 +54,7 @@
    ],
    "errors": [],
    "text": {
-    "dashboard": "Good morning, Kim \ud83d\udc4b Let's have a great shift. \u2713 My Tasks View your shift checkli",
+    "dashboard": "Good evening, Kim \ud83d\udc4b Let's have a great shift. \u2713 My Tasks View your shift checkli",
     "alcohol": "Alcohol Count & Receiving Kincardine \u00b7 inventory is kept separately for each sto",
     "tasks": "My Tasks",
     "history": "Shift History",
@@ -87,6 +87,7 @@
     "tobaccostock",
     "orders",
     "tags",
+    "prices",
     "supplies",
     "schedule",
     "requests",
@@ -103,7 +104,7 @@
    ],
    "errors": [],
    "text": {
-    "dashboard": "Dashboard Kincardine \u2022 2026-12-15 \ud83d\udcac Chat Open schedule 3 Active employees 0 Shif",
+    "dashboard": "Dashboard Kincardine \u2022 2026-12-16 \ud83d\udcac Chat Open schedule 3 Active employees 1 Shif",
     "trends": "\ud83d\udcb9 Trends Stock value, sales, profit, spending, wages and cash over time \u00b7 only y",
     "paperwork": "\ud83d\udccb Daily Paperwork Morning counts, lotto, payouts and cash \u2014 checked against the ",
     "fuelshrink": "\u26fd Fuel Shrink Log Take a photo of the Gasoline Shrinkage Control Log each week. ",
@@ -118,6 +119,7 @@
     "tobaccostock": "\ud83d\udce6 Tobacco Stock On hand, weeks left, what's out, and the Core-Mark order \u00b7 from ",
     "orders": "\ud83d\uded2 Ordering Kincardine \u00b7 Core-Mark, Walmart and other suppliers \ud83d\udcc4 Import weekly s",
     "tags": "\ud83c\udff7\ufe0f Shelf tags Scan or search items that need a new shelf tag \u00b7 Kincardine. Downl",
+    "prices": "\u2696\ufe0f Price compare Where each item is cheapest this week: Core-Mark, Walmart, Food",
     "supplies": "\ud83d\udce6 Running low & requests Supplies, products and customer requests staff have rep",
     "schedule": "Schedule Browse uploaded shifts by month, including past schedules. + Add shift ",
     "requests": "Time Off & Availability Request days off and record recurring weekly availabilit",
@@ -151,7 +153,7 @@
    ],
    "errors": [],
    "text": {
-    "dashboard": "Good morning, Kim \ud83d\udc4b Let's have a great shift. \ud83d\udccb Daily paperwork Counts, lotto, p",
+    "dashboard": "Good evening, Kim \ud83d\udc4b Let's have a great shift. \ud83d\udccb Daily paperwork Counts, lotto, p",
     "paperwork": "\ud83d\udccb Daily Paperwork Five quick photo steps every morning. The app reads the number",
     "fuelshrink": "\u26fd Fuel Shrink Log Take a photo of the Gasoline Shrinkage Control Log each week. ",
     "alcohol": "Alcohol Count & Receiving Kincardine \u00b7 inventory is kept separately for each sto",
