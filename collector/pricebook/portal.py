@@ -350,16 +350,41 @@ def dates(w,fresh,dt,log,settings):
             if len(values)==2 and all(datetime.strptime(v,"%m/%d/%Y").strftime("%m/%d/%Y")==dt for v in values): return True
     wait(confirmed,8)
 
+def on_pricebook(w):
+    """True when an Edge window's own address bar shows the Pricebook site (any page on it)."""
+    return location(w) in ("verified","different path")
+
+def close_pricebook(edge,log,seconds=15):
+    """Pricebook won't open a second time while it is already open, so close any Edge window that is on Pricebook first.
+    Only whole windows with Pricebook as their only tab: a window that also has other tabs is left alone and the run stops,
+    so nothing else open in Edge is lost."""
+    open_=[w for w in windows() if edge_window(w,edge) and on_pricebook(w)]
+    if not open_: return 0
+    for w in open_:
+        if len([n for n in nodes(w) if n.ControlTypeName=="TabItemControl"])>1:
+            raise Stop("Pricebook is open in an Edge window with other tabs. Close Pricebook there, then press R.")
+    log("Closing Pricebook already open in Edge ("+str(len(open_))+" window"+("s" if len(open_)>1 else "")+")")
+    handles={w.NativeWindowHandle for w in open_}
+    for w in open_:
+        try: w.GetWindowPattern().Close()
+        except Exception: pass
+    end=time.monotonic()+seconds
+    while time.monotonic()<end:
+        if not any(w.NativeWindowHandle in handles for w in windows()): return len(open_)
+        time.sleep(.5)
+    raise Stop("Pricebook didn't close (a question may be open in its window). Close it, then press R.")
+
 def collect(site,day,settings,log):
     folder=Path(settings["downloads"])
     existing=snapshot(folder)
+    edge=next(Path(os.environ[k])/"Microsoft/Edge/Application/msedge.exe" for k in ("ProgramFiles(x86)","ProgramFiles","LOCALAPPDATA") if k in os.environ and (Path(os.environ[k])/"Microsoft/Edge/Application/msedge.exe").exists())
+    close_pricebook(edge,log)
     before={w.NativeWindowHandle for w in windows()}
     def fresh():
         return [w for w in windows() if w.NativeWindowHandle not in before]
     def page(regex):
         return wait(lambda:next((w for w in fresh() if edge_window(w,edge) and find(w,regex)),None))
     log("Open a separate Edge window")
-    edge=next(Path(os.environ[k])/"Microsoft/Edge/Application/msedge.exe" for k in ("ProgramFiles(x86)","ProgramFiles","LOCALAPPDATA") if k in os.environ and (Path(os.environ[k])/"Microsoft/Edge/Application/msedge.exe").exists())
     legacy=settings.get("legacy",False)
     log("Opening welcome page" if legacy else "Opening direct login in Edge")
     subprocess.Popen([str(edge),"--new-window",WELCOME if legacy else URL])
