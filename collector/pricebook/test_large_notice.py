@@ -113,5 +113,51 @@ class Test(unittest.TestCase):
             self.assertFalse(p2.close_notice())
 
 
+class ClosePricebook(unittest.TestCase):
+    """Pricebook won't open twice, so every Edge window is closed first (the owner doesn't use Edge otherwise).
+    Windows that aren't Edge (the Sales Mix console, other browsers) are never touched."""
+    def setUp(self):
+        self.log = []
+
+    def win(self, h, edge=True, tabs=1, closes=True):
+        w = c('w', 'WindowControl', [c('', 'TabItemControl') for _ in range(tabs)], 'Chrome_WidgetWin_1')
+        w.NativeWindowHandle = h; w.edge = edge; w.closed = False
+        w.GetWindowPattern = lambda w=w: NS(Close=lambda: setattr(w, 'closed', w.closed or closes))
+        return w
+
+    def setup(self, wins):
+        p = load([])
+        p.windows = lambda: [w for w in wins if not w.closed]
+        p.edge_window = lambda w, e: w.edge
+        return p
+
+    def test_closes_every_edge_window_even_with_tabs(self):
+        a, b, chrome = self.win(1, tabs=4), self.win(2), self.win(3, edge=False)
+        p = self.setup([a, b, chrome])
+        with patch('time.sleep'):
+            self.assertEqual(p.close_pricebook('edge', self.log.append), 2)
+        self.assertTrue(a.closed and b.closed); self.assertFalse(chrome.closed)
+
+    def test_nothing_open_nothing_done(self):
+        p = self.setup([self.win(3, edge=False)])
+        self.assertEqual(p.close_pricebook('edge', self.log.append), 0); self.assertEqual(self.log, [])
+
+    def test_stuck_window_ends_edge(self):
+        stuck = self.win(1, closes=False)
+        p = self.setup([stuck])
+        ran = []
+        def kill(cmd, **kw):
+            ran.append(cmd); stuck.closed = True
+        with patch('time.sleep'), patch('time.monotonic', side_effect=[0, 1, 100]), patch('subprocess.run', kill):
+            self.assertEqual(p.close_pricebook('edge', self.log.append), 1)
+        self.assertEqual(ran, [['taskkill', '/IM', 'msedge.exe', '/F']])
+
+    def test_edge_that_wont_end_stops_the_run(self):
+        p = self.setup([self.win(1, closes=False)])
+        with patch('time.sleep'), patch('time.monotonic', side_effect=[0, 1, 100]), patch('subprocess.run'):
+            with self.assertRaises(p.Stop):
+                p.close_pricebook('edge', self.log.append)
+
+
 if __name__ == '__main__':
     unittest.main()

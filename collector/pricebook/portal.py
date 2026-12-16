@@ -350,16 +350,38 @@ def dates(w,fresh,dt,log,settings):
             if len(values)==2 and all(datetime.strptime(v,"%m/%d/%Y").strftime("%m/%d/%Y")==dt for v in values): return True
     wait(confirmed,8)
 
+def close_pricebook(edge,log,seconds=15):
+    """Pricebook won't open a second time while it is already open, so close every Edge window first (the owner doesn't
+    use Edge for anything else, 16 Dec). If a window won't close (e.g. a "leave this page?" question), end Edge."""
+    open_=[w for w in windows() if edge_window(w,edge)]
+    if not open_: return 0
+    log("Closing Edge first ("+str(len(open_))+" window"+("s" if len(open_)>1 else "")+" open)")
+    handles={w.NativeWindowHandle for w in open_}
+    for w in open_:
+        try: w.GetWindowPattern().Close()
+        except Exception: pass
+    gone=lambda:not any(edge_window(w,edge) and w.NativeWindowHandle in handles for w in windows())
+    end=time.monotonic()+seconds
+    while time.monotonic()<end:
+        if gone(): return len(open_)
+        time.sleep(.5)
+    log("Edge didn't close by itself. Ending Edge.")
+    subprocess.run(["taskkill","/IM","msedge.exe","/F"],capture_output=True)
+    time.sleep(3)
+    if not gone(): raise Stop("Edge didn't close. Close it, then press R.")
+    return len(open_)
+
 def collect(site,day,settings,log):
     folder=Path(settings["downloads"])
     existing=snapshot(folder)
+    edge=next(Path(os.environ[k])/"Microsoft/Edge/Application/msedge.exe" for k in ("ProgramFiles(x86)","ProgramFiles","LOCALAPPDATA") if k in os.environ and (Path(os.environ[k])/"Microsoft/Edge/Application/msedge.exe").exists())
+    close_pricebook(edge,log)
     before={w.NativeWindowHandle for w in windows()}
     def fresh():
         return [w for w in windows() if w.NativeWindowHandle not in before]
     def page(regex):
         return wait(lambda:next((w for w in fresh() if edge_window(w,edge) and find(w,regex)),None))
     log("Open a separate Edge window")
-    edge=next(Path(os.environ[k])/"Microsoft/Edge/Application/msedge.exe" for k in ("ProgramFiles(x86)","ProgramFiles","LOCALAPPDATA") if k in os.environ and (Path(os.environ[k])/"Microsoft/Edge/Application/msedge.exe").exists())
     legacy=settings.get("legacy",False)
     log("Opening welcome page" if legacy else "Opening direct login in Edge")
     subprocess.Popen([str(edge),"--new-window",WELCOME if legacy else URL])
