@@ -24,6 +24,7 @@ create table if not exists public.fuel_shrink_uploads(
  last_date date,
  day_count integer not null default 0,
  changed_count integer not null default 0,
+ source text not null default 'photo' check (source in ('photo','excel')),   -- 'excel' = past weeks brought in from the owner's workbook (not printed)
  uploaded_by uuid default auth.uid(),
  uploaded_name text,
  created_at timestamptz not null default now(),
@@ -59,7 +60,8 @@ begin
   new.updated_at := now(); new.updated_by := coalesce(auth.uid(), new.updated_by);
  else
   if tg_op='INSERT' then
-   new.uploaded_by := coalesce(auth.uid(), new.uploaded_by); new.created_at := now(); new.printed_at := null; new.printed_by := null;
+   new.uploaded_by := coalesce(auth.uid(), new.uploaded_by); new.created_at := now(); new.printed_by := null;
+   new.printed_at := case when new.source='excel' then now() else null end;
    select full_name into new.uploaded_name from public.profiles where id=new.uploaded_by;
   else
    if new.store_id<>old.store_id then raise exception 'The store of a shrink log upload cannot be changed.'; end if;

@@ -4,11 +4,14 @@
    The app works out the weekly totals, YTD totals and % of sales, and the work computer prints the updated sheet:
    it keeps StoreOps open with "print automatically" turned on, and prints each new upload once.
    Chrome started with --kiosk-printing prints without the print window.
+   The sheet follows the owner's yearly workbook: ISO weeks, one tab per 4 weeks (Weeks 1-4 … Weeks 49-52, Week 53),
+   YTD from week 1. ⬇ Excel fills that workbook (templates/fuel-shrink-template.xlsx, made by tools/make_shrink_template.py)
+   for the whole year; the owner can import past weeks from a filled-in copy.
    Table and photos: migration v44zz_fuel_shrink (photos in the storeops-paperwork bucket under <store>/shrink/). */
-const FS={storeId:null,draft:null,uploads:[],days:new Map(),start:null,station:'',busy:false};
+const FS={storeId:null,draft:null,uploads:[],days:new Map(),start:null,block:null,station:'',busy:false,imp:null};
 const FS_FUELS=[['rul','RUL'],['pul','PUL'],['dsl','DSL']],FS_PARTS=['delivery','sales','shrink'];
 const FS_COLS=FS_FUELS.flatMap(([f])=>FS_PARTS.map(p=>f+'_'+p));
-const FS_WEEKS=4,FS_PRINT_KEY='storeops_fs_autoprint';
+const FS_PRINT_KEY='storeops_fs_autoprint',FS_TEMPLATE='./templates/fuel-shrink-template.xlsx';
 
 (function(){const s=document.createElement('style');s.textContent=`
 .fs-table{border-collapse:collapse;width:100%;font-size:13px}
@@ -35,54 +38,65 @@ const fsMonday=s=>{const d=fsD(s);return fsAdd(s,-((d.getUTCDay()+6)%7))};
 function fsWeekNo(s){const th=fsD(fsAdd(s,3-((fsD(s).getUTCDay()+6)%7)));const jan1=Date.UTC(th.getUTCFullYear(),0,1);return 1+Math.floor((th-jan1)/864e5/7)}// ISO week: the week's Thursday decides the year
 const fsNum=v=>v===null||v===undefined||v===''||isNaN(+v)?null:+v;
 const fsFmt=v=>v==null?'':(Math.round(v*10)/10).toLocaleString('en-CA');
-const fsPct=(shrink,sales)=>sales>0?(shrink/sales*100).toFixed(2)+'%':'—';
+const fsPct=(shrink,sales)=>sales>0?(shrink/sales*100).toFixed(2):'';// the workbook shows (shrink ÷ sales) × 100 with 2 decimals
 const fsDateLabel=s=>{const d=fsD(s);return String(d.getUTCDate()).padStart(2,'0')+'-'+d.toLocaleString('en-CA',{month:'short',timeZone:'UTC'}).replace('.','')+'-'+String(d.getUTCFullYear()).slice(2)};
 const fsDay=s=>'MTWTFSS'[(fsD(s).getUTCDay()+6)%7];
 const fsStoreName=id=>stores.find(s=>s.id===id)?.name||'';
+const fsIsoYear=s=>fsD(fsAdd(s,3-((fsD(s).getUTCDay()+6)%7))).getUTCFullYear();
+const fsWeek1=y=>fsMonday(y+'-01-04');
+/* The workbook tab a date falls on: Weeks 1-4, 5-8 … 49-52, or Week 53. */
+function fsBlock(s){const year=fsIsoYear(s),w=fsWeekNo(s),first=w>=53?53:Math.floor((w-1)/4)*4+1;
+ return {year,first,weeks:first===53?1:4,start:fsAdd(fsWeek1(year),(first-1)*7),label:first===53?'Week 53':`Weeks ${first}-${first+3}`}}
+const fsBlockEnd=b=>fsAdd(b.start,b.weeks*7-1);
+const fsSerial=s=>Math.round((fsD(s)-Date.UTC(1899,11,30,12))/864e5);// Excel date number
 
-/* The sheet: FS_WEEKS weeks from a Monday, each with 7 day rows, a Total row and a YTD Total row (from Jan 1 of the week's year). */
-function fsBuildSheet(days,start,weeks=FS_WEEKS){const out=[];
+/* The sheet: weeks from a Monday, each with 7 day rows, a Total row and a YTD Total row (from week 1, like the workbook). */
+function fsBuildSheet(days,start,weeks=4){const out=[];
  const sum=(from,to)=>{const t=Object.fromEntries(FS_COLS.map(c=>[c,0]));for(const [d,r] of days)if(d>=from&&d<=to)for(const c of FS_COLS)t[c]+=+(r[c]||0);return t};
  for(let w=0;w<weeks;w++){const ws=fsAdd(start,w*7),we=fsAdd(ws,6);
   const rows=[...Array(7)].map((_,i)=>{const d=fsAdd(ws,i);return {date:d,day:fsDay(d),vals:days.get(d)||null}});
-  out.push({week:fsWeekNo(ws),ws,we,rows,total:sum(ws,we),ytd:sum(we.slice(0,4)+'-01-01',we)})}
+  out.push({week:fsWeekNo(ws),ws,we,rows,total:sum(ws,we),ytd:sum(fsWeek1(fsIsoYear(ws)),we)})}
  return out}
 
 /* ---------- loading ---------- */
 async function fsLoad(){const sid=FS.storeId;
  const up=await client.from('fuel_shrink_uploads').select('*').eq('store_id',sid).order('created_at',{ascending:false}).limit(20);if(up.error)throw up.error;
+ if(sid!==FS.storeId)return;// the store was changed while loading
  FS.uploads=up.data||[];FS.station=FS.uploads.find(u=>u.station)?.station||'';
- if(!FS.start){const last=FS.uploads[0];FS.start=fsMonday(last?.first_date||dateISO())}
- await fsLoadDays(sid,FS.start.slice(0,4)+'-01-01',fsAdd(FS.start,FS_WEEKS*7-1))}
+ if(!FS.start){const last=FS.uploads[0];FS.block=fsBlock(last?.last_date||dateISO());FS.start=FS.block.start}
+ await fsLoadDays(sid,fsWeek1(FS.block.year),fsBlockEnd(FS.block))}
 async function fsLoadDays(sid,from,to){const r=await client.from('fuel_shrink_days').select('*').eq('store_id',sid).gte('log_date',from).lte('log_date',to).order('log_date');if(r.error)throw r.error;
+ if(sid!==FS.storeId)return;
  FS.days=new Map((r.data||[]).map(x=>[x.log_date,x]))}
 
 /* ---------- page ---------- */
-async function renderFuelShrink(){const c=$('content'),mgr=isMgr();
+async function renderFuelShrink(){const c=$('content'),mgr=isMgr(),token=FS.token=(FS.token||0)+1;// a newer render (e.g. store changed while loading) wins
  if(!FS.storeId||!mgr)FS.storeId=mgr?(selectedStoreId&&selectedStoreId!=='ALL'?selectedStoreId:stores[0]?.id):profile.store_id;
  if(!FS.storeId){c.innerHTML='<div class="empty">No store set for your account.</div>';return}
  const storePick=mgr?`<select id="fsStore" onchange="fsPickStore(this.value)">${stores.map(s=>`<option value="${s.id}" ${s.id===FS.storeId?'selected':''}>${esc(s.name)}</option>`).join('')}</select>`:'';
  c.innerHTML=`<div class="page-title"><div><h1>⛽ Fuel Shrink Log</h1><div class="muted">Take a photo of the Gasoline Shrinkage Control Log each week. The app reads it, adds up the totals and the work computer prints the updated sheet.</div></div><div class="row">${storePick}</div></div>
  <div class="card" id="fsUploadCard"></div>
- <div class="card" style="margin-top:16px"><div class="row between"><div class="section-title" style="margin:0">Sheet${FS.station?' · Station #'+esc(FS.station):''}</div><div class="row"><button class="btn small" aria-label="Earlier weeks" onclick="fsShift(-1)">‹</button><input type="date" id="fsStart" aria-label="Sheet starts" value="${FS.start||''}" onchange="fsSetStart(this.value)"><button class="btn small" aria-label="Later weeks" onclick="fsShift(1)">›</button><button class="btn small" onclick="fsPrint()">🖨 Print</button><button class="btn small" onclick="fsExcel()">⬇ Excel</button></div></div><div id="fsSheet" class="table-wrap" style="margin-top:10px">Loading…</div></div>
+ <div class="card" style="margin-top:16px"><div class="row between"><div class="section-title" style="margin:0" id="fsSheetTitle">Sheet</div><div class="row"><button class="btn small" aria-label="Earlier weeks" onclick="fsShift(-1)">‹</button><input type="date" id="fsStart" aria-label="Sheet starts" value="${FS.start||''}" onchange="fsSetStart(this.value)"><button class="btn small" aria-label="Later weeks" onclick="fsShift(1)">›</button><button class="btn small" onclick="fsPrint()">🖨 Print</button><button class="btn small" onclick="fsExcel()">⬇ Excel</button></div></div><div id="fsSheet" class="table-wrap" style="margin-top:10px">Loading…</div></div>
  <div class="card" style="margin-top:16px"><div class="section-title">Recent uploads</div><div id="fsUploads">Loading…</div></div>
- <div class="card" style="margin-top:16px" id="fsPrinterCard"></div>`;
- fsDrawUpload();fsDrawPrinterCard();
+ <div class="card" style="margin-top:16px" id="fsPrinterCard"></div>${profile.role==='owner'?'<div class="card" style="margin-top:16px" id="fsImportCard"></div>':''}`;
+ fsDrawUpload();fsDrawPrinterCard();fsDrawImport();
  try{await fsLoad()}catch(e){$('fsSheet').innerHTML=`<div class="smalltext">Couldn't load: ${esc(e.message||String(e))}</div>`;return}
+ if(token!==FS.token)return;
  if($('fsStart'))$('fsStart').value=FS.start;
  fsDrawSheet();fsDrawUploads()}
-function fsPickStore(v){FS.storeId=v;FS.start=null;FS.draft=null;renderFuelShrink()}
-async function fsSetStart(v){if(!v)return;FS.start=fsMonday(v);$('fsStart').value=FS.start;await fsLoadDays(FS.storeId,FS.start.slice(0,4)+'-01-01',fsAdd(FS.start,FS_WEEKS*7-1));fsDrawSheet()}
-function fsShift(n){fsSetStart(fsAdd(FS.start||fsMonday(dateISO()),n*7*FS_WEEKS))}
+function fsPickStore(v){FS.storeId=v;FS.start=null;FS.draft=null;FS.imp=null;renderFuelShrink()}
+async function fsSetStart(v){if(!v)return;FS.block=fsBlock(v);FS.start=FS.block.start;if($('fsStart'))$('fsStart').value=FS.start;await fsLoadDays(FS.storeId,fsWeek1(FS.block.year),fsBlockEnd(FS.block));fsDrawSheet()}
+function fsShift(n){const b=FS.block||fsBlock(dateISO());fsSetStart(n>0?fsAdd(fsBlockEnd(b),1):fsAdd(b.start,-1))}
 
 function fsSheetTable(sheet){const head=`<tr><th>Week #</th><th>Day</th><th>Date</th>${FS_FUELS.map(([,F])=>`<th>Deliveries</th><th>${F} Sales</th><th>${F} Shrink</th><th>% of Sls</th>`).join('')}</tr>`;
  const cell=v=>`<td class="${v<0?'neg':''}">${fsFmt(v)}</td>`;
  const body=sheet.map(w=>w.rows.map((r,i)=>`<tr><td class="l">${i===0?w.week:''}</td><td>${r.day}</td><td class="l">${fsDateLabel(r.date)}</td>${FS_FUELS.map(([f])=>FS_PARTS.map(p=>cell(r.vals?fsNum(r.vals[f+'_'+p]):null)).join('')+'<td></td>').join('')}</tr>`).join('')+
   [['Total',w.total],['YTD Total',w.ytd]].map(([l,t])=>`<tr class="tot"><td></td><td></td><td class="l">${l}</td>${FS_FUELS.map(([f])=>FS_PARTS.map(p=>cell(t[f+'_'+p])).join('')+`<td>${fsPct(t[f+'_shrink'],t[f+'_sales'])}</td>`).join('')}</tr>`).join('')).join('');
  return `<table class="fs-table"><thead>${head}</thead><tbody>${body}</tbody></table>`}
-function fsDrawSheet(){const el=$('fsSheet');if(!el)return;el.innerHTML=fsSheetTable(fsBuildSheet(FS.days,FS.start))+'<div class="smalltext" style="margin-top:6px">% of Sls = shrink ÷ sales. YTD Total counts from January 1, using the days saved in StoreOps.</div>'}
+function fsDrawSheet(){const el=$('fsSheet');if(!el||!FS.block)return;const b=FS.block;if($('fsSheetTitle'))$('fsSheetTitle').textContent=`${b.label}, ${b.year}${FS.station?' · Station #'+FS.station:''}`;
+ el.innerHTML=fsSheetTable(fsBuildSheet(FS.days,FS.start,b.weeks))+'<div class="smalltext" style="margin-top:6px">% of Sls = shrink ÷ sales × 100. YTD Total counts from week 1, using the days saved in StoreOps. ⬇ Excel fills in your yearly workbook with every saved day.</div>'}
 function fsDrawUploads(){const el=$('fsUploads');if(!el)return;
- el.innerHTML=FS.uploads.length?FS.uploads.map(u=>`<div class="task"><div class="task-main"><b>${u.first_date?fsDateLabel(u.first_date)+' to '+fsDateLabel(u.last_date):'Upload'}</b> · ${u.day_count} day${u.day_count===1?'':'s'}${u.changed_count?` (${u.changed_count} changed)`:''}<div class="task-meta">${esc(u.uploaded_name||'staff')} · ${new Date(u.created_at).toLocaleString('en-CA')} · ${u.printed_at?'Printed '+new Date(u.printed_at).toLocaleString('en-CA'):'Waiting for the work computer to print'}</div></div><div class="row"><button class="btn small" onclick="fsOpenUpload('${u.id}')">View</button>${u.printed_at?`<button class="btn small" onclick="fsReprint('${u.id}')">Print again</button>`:''}</div></div>`).join(''):'<div class="empty">No uploads yet.</div>'}
+ el.innerHTML=FS.uploads.length?FS.uploads.map(u=>`<div class="task"><div class="task-main"><b>${u.first_date?fsDateLabel(u.first_date)+' to '+fsDateLabel(u.last_date):'Upload'}</b> · ${u.day_count} day${u.day_count===1?'':'s'}${u.changed_count?` (${u.changed_count} changed)`:''}<div class="task-meta">${esc(u.uploaded_name||'staff')} · ${new Date(u.created_at).toLocaleString('en-CA')} · ${u.source==='excel'?'Imported from Excel':u.printed_at?'Printed '+new Date(u.printed_at).toLocaleString('en-CA'):'Waiting for the work computer to print'}</div></div><div class="row"><button class="btn small" onclick="fsOpenUpload('${u.id}')">View</button>${u.printed_at?`<button class="btn small" onclick="fsReprint('${u.id}')">Print again</button>`:''}</div></div>`).join(''):'<div class="empty">No uploads yet.</div>'}
 async function fsOpenUpload(id){const u=FS.uploads.find(x=>x.id===id);if(!u)return;if(u.first_date)await fsSetStart(u.first_date);
  if(u.photos?.length){const {data}=await client.storage.from(PW_BUCKET).createSignedUrls(u.photos,3600);const url=(data||[]).find(x=>x.signedUrl)?.signedUrl;if(url){const d=document.createElement('div');d.className='pw-big';d.innerHTML=`<img src="${url}" alt="Shrink log photo">`;d.onclick=()=>d.remove();document.body.appendChild(d)}}}
 async function fsReprint(id){const {error}=await client.from('fuel_shrink_uploads').update({printed_at:null}).eq('id',id);if(error)return toast(error.message);toast('Sent to the work computer again');const u=FS.uploads.find(x=>x.id===id);if(u)u.printed_at=null;fsDrawUploads()}
@@ -131,31 +145,73 @@ async function fsSave(){const d=FS.draft;if(!d)return;d.station=($('fsStation')?
   const up=await client.from('fuel_shrink_days').upsert(d.days.map(r=>({store_id:d.store_id,log_date:r.date,...Object.fromEntries(FS_COLS.map(c=>[c,r[c]]))})),{onConflict:'store_id,log_date'});if(up.error)throw up.error;
   const ds=d.days.map(r=>r.date).sort();
   const ins=await client.from('fuel_shrink_uploads').insert({store_id:d.store_id,station:d.station||null,photos:d.photos,first_date:ds[0],last_date:ds[ds.length-1],day_count:ds.length,changed_count:changed});if(ins.error)throw ins.error;
-  FS.draft=null;FS.start=fsMonday(ds[0]);toast(`Saved ${ds.length} day${ds.length===1?'':'s'} ✓ — the work computer will print it`);renderFuelShrink()}
+  FS.draft=null;FS.start=null;toast(`Saved ${ds.length} day${ds.length===1?'':'s'} ✓ — the work computer will print it`);renderFuelShrink()}
  catch(e){if(btn)btn.disabled=false;toast("Couldn't save: "+(e.message||e))}}
 
 /* ---------- printing and Excel ---------- */
-function fsPrintDoc(storeId,station,sheet){const name=fsStoreName(storeId);
+function fsPrintDoc(storeId,station,sheet,block){const name=fsStoreName(storeId);
  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Gasoline Shrinkage Control Log - ${esc(name)}</title><style>
  @page{size:letter landscape;margin:8mm}body{font-family:Arial,Helvetica,sans-serif;margin:0;color:#000}
  h1{text-align:center;font-size:16px;margin:0 0 6px}h1 u{display:inline-block;min-width:120px}
  table{border-collapse:collapse;width:100%;font-size:10.5px}th,td{border:1px solid #000;padding:1.5px 4px;text-align:right;white-space:nowrap}
  th{text-align:center;background:#eee}td.l{text-align:left}tr.tot td{font-weight:bold;background:#f2f2f2}tr.wk td{border-top:2px solid #000}
  .neg{color:#000}.ft{font-size:9px;margin-top:4px;text-align:right}</style></head><body>
- <h1>Gasoline Shrinkage Control Log - Station # <u>${esc(station||'')}</u> &nbsp; <span style="font-weight:normal;font-size:12px">(${esc(name)})</span></h1>
+ <h1>Gasoline Shrinkage Control Log - Station # <u>${esc(station||'')}</u> &nbsp; <span style="font-weight:normal;font-size:12px">(${esc(name)} · ${esc(block.label)}, ${block.year})</span></h1>
  ${fsSheetTable(sheet).replace(/<tr><td class="l">(\d+)<\/td>/g,'<tr class="wk"><td class="l">$1</td>')}
  <div class="ft">Printed by StoreOps ${esc(new Date().toLocaleString('en-CA'))}</div></body></html>`}
 function fsPrintHtml(html){return new Promise(res=>{const f=document.createElement('iframe');f.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0';f.setAttribute('aria-hidden','true');
  f.onload=()=>{try{f.contentWindow.focus();f.contentWindow.print()}catch(e){console.warn('print',e)}setTimeout(res,2000);setTimeout(()=>f.remove(),60000)};f.srcdoc=html;document.body.appendChild(f);window._fsLastPrint=html;(window._fsPrints=window._fsPrints||[]).push(html)})}
-function fsPrint(){fsPrintHtml(fsPrintDoc(FS.storeId,FS.station,fsBuildSheet(FS.days,FS.start)))}
-function fsExcel(){if(typeof XLSX==='undefined')return toast('Excel library did not load. Refresh while online.');
- const sheet=fsBuildSheet(FS.days,FS.start),aoa=[[],[null,null,null,null,'Gasoline Shrinkage Control Log - Station #',null,null,FS.station||''],[],['Week #','Day','Date',...FS_FUELS.flatMap(([,F])=>['Deliveries',F+' Sales',F+' Shrink','% of Sls'])]];
- const pct=(s,v)=>v>0?{t:'n',v:s/v,z:'0.00%'}:null;
- for(const w of sheet){w.rows.forEach((r,i)=>aoa.push([i===0?w.week:null,r.day,r.date,...FS_FUELS.flatMap(([f])=>[...FS_PARTS.map(p=>r.vals?fsNum(r.vals[f+'_'+p]):null),null])]));
-  for(const [l,t] of [['Total',w.total],['YTD Total',w.ytd]])aoa.push([null,null,l,...FS_FUELS.flatMap(([f])=>[...FS_PARTS.map(p=>t[f+'_'+p]),pct(t[f+'_shrink'],t[f+'_sales'])])])}
- const ws=XLSX.utils.aoa_to_sheet(aoa);ws['!cols']=[7,5,11,...Array(12).fill(11)].map(wch=>({wch}));
- const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Shrink log');
- XLSX.writeFile(wb,`Fuel shrink log ${fsStoreName(FS.storeId)} ${FS.start}.xlsx`)}
+function fsPrint(){fsPrintHtml(fsPrintDoc(FS.storeId,FS.station,fsBuildSheet(FS.days,FS.start,FS.block.weeks),FS.block))}
+/* Fill the yearly workbook. Day cells D–F, H–J, L–N of each tab; rows 5, 14, 23, 32 start the tab's 4 weeks.
+   'Weeks 1-4'!C5 (Monday of week 1) and J1 (station #) set the year and station; every other date and total is a formula,
+   and the template tells Excel to recalculate when it opens. */
+const FS_XCOLS=['D','E','F','H','I','J','L','M','N'];
+async function fsFillTemplate(year,station,days){await payScript('./vendor/fflate.min.js','fflate');
+ const res=await fetch(FS_TEMPLATE);if(!res.ok)throw new Error('The Excel template did not load. Refresh while online.');
+ const z=fflate.unzipSync(new Uint8Array(await res.arrayBuffer())),dec=new TextDecoder(),enc=new TextEncoder();
+ const wbx=dec.decode(z['xl/workbook.xml']),rels=dec.decode(z['xl/_rels/workbook.xml.rels']);
+ const fileOf=id=>'xl/'+(rels.match(new RegExp(`<Relationship [^>]*Id="${id}"[^>]*>`))[0].match(/Target="([^"]+)"/)[1]);
+ const tabs=[...wbx.matchAll(/<sheet name="([^"]+)"[^>]*r:id="(rId\d+)"/g)].map(m=>({name:m[1],file:fileOf(m[2]),first:+(m[1].match(/\d+/)||[0])[0]}));
+ const set=(x,ref,v)=>x.replace(new RegExp(`<c r="${ref}"([^>]*?)(?:/>|>[\\s\\S]*?</c>)`),(m,a)=>{a=a.replace(/ t="\w+"/,'');
+  return typeof v==='number'?`<c r="${ref}"${a}><v>${v}</v></c>`:`<c r="${ref}"${a} t="inlineStr"><is><t>${esc(v)}</t></is></c>`});
+ const w1=fsWeek1(year);
+ for(const t of tabs){if(!t.first||!z[t.file])continue;let x=dec.decode(z[t.file]);
+  if(t.first===1){x=set(x,'C5',fsSerial(w1));if(station)x=set(x,'J1',/^\d+$/.test(station)?+station:station)}
+  for(let b=0;b<(t.first===53?1:4);b++)for(let i=0;i<7;i++){const d=fsAdd(w1,((t.first-1+b)*7)+i),r=days.get(d);if(!r)continue;
+   FS_COLS.forEach((c,k)=>{const v=fsNum(r[c]);if(v!=null)x=set(x,FS_XCOLS[k]+(5+9*b+i),v)})}
+  z[t.file]=enc.encode(x)}
+ return fflate.zipSync(z)}
+async function fsExcel(){const b=FS.block;if(!b)return;
+ try{const r=await client.from('fuel_shrink_days').select('*').eq('store_id',FS.storeId).gte('log_date',fsWeek1(b.year)).lt('log_date',fsWeek1(b.year+1)).order('log_date');if(r.error)throw r.error;
+  const out=await fsFillTemplate(b.year,FS.station,new Map((r.data||[]).map(x=>[x.log_date,x])));
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([out],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+  a.download=`Gasoline Shrinkage Control Log - ${fsStoreName(FS.storeId)} - ${b.year}.xlsx`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+ catch(e){toast("Couldn't make the Excel file: "+(e.message||e))}}
+
+/* ---------- owner: bring in past weeks from a filled-in workbook ---------- */
+function fsDrawImport(){const el=$('fsImportCard');if(!el)return;const m=FS.imp;
+ el.innerHTML=`<div class="section-title">Bring in past weeks from Excel</div><div class="smalltext">Choose your filled-in Gasoline Shrinkage Control Log (.xlsx) so the YTD totals are right. Days already in StoreOps are kept as they are.</div>
+ <div class="toolbar" style="margin-top:8px"><input type="file" id="fsImpFile" accept=".xlsx" onchange="fsImportPick(this)"></div>
+ ${m?`<div class="notice" style="margin-top:8px">${m.days.length?`Found <b>${m.days.length}</b> days (${fsDateLabel(m.days[0].date)} to ${fsDateLabel(m.days[m.days.length-1].date)})${m.station?`, station #${esc(m.station)}`:''}. <b>${m.fresh.length}</b> are new for ${esc(fsStoreName(FS.storeId))}${m.days.length-m.fresh.length?`; ${m.days.length-m.fresh.length} already saved will be kept`:''}.`:'No filled-in days found in that file.'}</div>
+ ${m.fresh.length?`<div class="toolbar"><button class="btn primary" id="fsImpGo" onclick="fsImportSave()">Import ${m.fresh.length} days into ${esc(fsStoreName(FS.storeId))}</button><button class="btn" onclick="FS.imp=null;fsDrawImport()">Cancel</button></div>`:''}`:''}`}
+function fsParseWorkbook(wb){const first=wb.Sheets['Weeks 1-4'];if(!first)throw new Error('This is not the shrinkage log workbook (no "Weeks 1-4" tab).');
+ const c5=first.C5?.v;if(typeof c5!=='number')throw new Error('Could not find the first date (Weeks 1-4, cell C5).');
+ const w1=fsMonday(fsAdd('1899-12-30',Math.round(c5))),year=fsIsoYear(fsAdd(w1,3)),station=first.J1?.v!=null?String(first.J1.v).trim():'',days=[];
+ for(const name of wb.SheetNames){const fw=+(name.match(/^Weeks? (\d+)/)||[])[1];if(!fw)continue;const ws=wb.Sheets[name];
+  for(let b=0;b<(fw===53?1:4);b++)for(let i=0;i<7;i++){const row=5+9*b+i,vals=FS_XCOLS.map(col=>{const c=ws[col+row];return c&&typeof c.v==='number'?c.v:null});
+   if(vals.every(v=>v==null))continue;days.push({date:fsAdd(w1,(fw-1+b)*7+i),...Object.fromEntries(FS_COLS.map((c,k)=>[c,vals[k]]))})}}
+ days.sort((a,b)=>a.date.localeCompare(b.date));return {year,station,days}}
+async function fsImportPick(input){const f=input.files?.[0];if(!f)return;
+ try{if(typeof XLSX==='undefined')throw new Error('Excel library did not load. Refresh while online.');
+  const m=fsParseWorkbook(XLSX.read(await f.arrayBuffer(),{type:'array'}));const today=dateISO();m.days=m.days.filter(d=>d.date<=today);
+  const have=new Set();if(m.days.length){const r=await client.from('fuel_shrink_days').select('log_date').eq('store_id',FS.storeId).gte('log_date',m.days[0].date).lte('log_date',m.days[m.days.length-1].date);if(r.error)throw r.error;(r.data||[]).forEach(x=>have.add(x.log_date))}
+  m.fresh=m.days.filter(d=>!have.has(d.date));FS.imp=m;fsDrawImport()}
+ catch(e){toast(e.message||String(e))}}
+async function fsImportSave(){const m=FS.imp;if(!m?.fresh.length)return;const btn=$('fsImpGo');if(btn)btn.disabled=true;
+ try{const sid=FS.storeId;for(let i=0;i<m.fresh.length;i+=200){const r=await client.from('fuel_shrink_days').insert(m.fresh.slice(i,i+200).map(d=>({store_id:sid,log_date:d.date,...Object.fromEntries(FS_COLS.map(c=>[c,d[c]]))})));if(r.error)throw r.error}
+  const ds=m.fresh.map(d=>d.date);const r=await client.from('fuel_shrink_uploads').insert({store_id:sid,source:'excel',station:m.station||null,first_date:ds[0],last_date:ds[ds.length-1],day_count:ds.length});if(r.error)throw r.error;
+  toast(`Imported ${ds.length} days ✓`);FS.imp=null;renderFuelShrink()}
+ catch(e){if(btn)btn.disabled=false;toast("Couldn't import: "+(e.message||e))}}
 
 /* ---------- the work computer: print new uploads automatically ---------- */
 function fsAutoStores(){try{const v=JSON.parse(localStorage.getItem(FS_PRINT_KEY)||'[]');return Array.isArray(v)?v:[]}catch(e){return []}}
@@ -170,14 +226,15 @@ function fsDrawPrinterCard(){const el=$('fsPrinterCard');if(!el)return;const on=
 function fsToggleAuto(sid,on){const s=new Set(fsAutoStores());on?s.add(sid):s.delete(sid);localStorage.setItem(FS_PRINT_KEY,JSON.stringify([...s]));toast(on?'This computer will print new sheets':'Automatic printing off');if(on)fsPoll()}
 async function fsPoll(){if(!profile||FS._polling)return;const sids=fsAutoStores();if(!sids.length)return;FS._polling=true;
  try{const since=new Date(Date.now()-3*864e5).toISOString();
-  const r=await client.from('fuel_shrink_uploads').select('id,store_id,station,first_date').is('printed_at',null).in('store_id',sids).gte('created_at',since).order('created_at');
+  const r=await client.from('fuel_shrink_uploads').select('id,store_id,station,first_date,last_date').is('printed_at',null).in('store_id',sids).gte('created_at',since).order('created_at');
   for(const u of r.data||[]){// claim it first so two computers never print the same sheet
    const c=await client.from('fuel_shrink_uploads').update({printed_at:new Date().toISOString()}).eq('id',u.id).is('printed_at',null).select('id');if(!(c.data||[]).length)continue;
-   const start=fsMonday(u.first_date||dateISO());const d=await client.from('fuel_shrink_days').select('*').eq('store_id',u.store_id).gte('log_date',start.slice(0,4)+'-01-01').lte('log_date',fsAdd(start,FS_WEEKS*7-1));
+   const blocks=[fsBlock(u.first_date||dateISO())];const lb=fsBlock(u.last_date||u.first_date||dateISO());if(lb.start!==blocks[0].start)blocks.push(lb);// an upload across two tabs prints both
    const station=u.station||(await client.from('fuel_shrink_uploads').select('station').eq('store_id',u.store_id).not('station','is',null).order('created_at',{ascending:false}).limit(1)).data?.[0]?.station||'';
-   await fsPrintHtml(fsPrintDoc(u.store_id,station,fsBuildSheet(new Map((d.data||[]).map(x=>[x.log_date,x])),start)));
+   for(const bk of blocks){const d=await client.from('fuel_shrink_days').select('*').eq('store_id',u.store_id).gte('log_date',fsWeek1(bk.year)).lte('log_date',fsBlockEnd(bk));
+    await fsPrintHtml(fsPrintDoc(u.store_id,station,fsBuildSheet(new Map((d.data||[]).map(x=>[x.log_date,x])),bk.start,bk.weeks),bk))}
    if(page==='fuelshrink'&&FS.storeId===u.store_id){FS.uploads.forEach(x=>{if(x.id===u.id)x.printed_at=new Date().toISOString()});fsDrawUploads()}}}
  catch(e){console.warn('fuel shrink auto print',e)}finally{FS._polling=false}}
 setInterval(fsPoll,60000);setTimeout(fsPoll,8000);
 
-Object.assign(window,{FS,renderFuelShrink,fsPickStore,fsSetStart,fsShift,fsPrint,fsExcel,fsAddPhotos,fsRead,fsSet,fsAddRow,fsDelRow,fsCancel,fsSave,fsOpenUpload,fsReprint,fsToggleAuto,fsPoll,fsBuildSheet,fsWeekNo,fsMonday,fsPrintDoc,leadNav});
+Object.assign(window,{fsImportPick,fsImportSave,fsParseWorkbook,fsFillTemplate,fsBlock,FS,renderFuelShrink,fsPickStore,fsSetStart,fsShift,fsPrint,fsExcel,fsAddPhotos,fsRead,fsSet,fsAddRow,fsDelRow,fsCancel,fsSave,fsOpenUpload,fsReprint,fsToggleAuto,fsPoll,fsBuildSheet,fsWeekNo,fsMonday,fsPrintDoc,leadNav});
