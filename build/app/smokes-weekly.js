@@ -499,7 +499,8 @@ async function swBalance(){const el=$('swBalance');if(!el)return;const r=SW.rec;
    ${matched.length&&profile.role==='owner'?`<details style="margin-top:12px"><summary class="smalltext">Check how invoice and POS lines were matched (${matched.length})</summary>
     <table class="table sw-t"><tbody>${matched.map((u,k)=>`<tr><td><span class="badge">${u.kind==='sale'?'POS sale':'Invoice'+(u.from?' · '+esc(u.from):'')}</span> ${esc(u.text)}${u.code?` <span class="task-meta">${esc(u.code)}</span>`:''}</td><td>${u.qty}${u.carton?' ctn':''}</td><td>${swPick(u,unmatched.length+k)}</td></tr>`).join('')}</tbody></table></details>`:''}`}
  catch(e){el.innerHTML=`<div class="smalltext">Couldn't work out the balance: ${esc(e.message||String(e))}</div>`}}
-async function swStoreResults(res){const r=SW.rec;const same=JSON.stringify(r.results||{})===JSON.stringify(res);if(same||profile.role!=='owner')return;
+async function swStoreResults(res){const r=SW.rec;if(r.results?.shrink_reset)res={...res,shrink_reset:r.results.shrink_reset};  // keep the Tobacco Stock shrinkage reset
+ const same=JSON.stringify(r.results||{})===JSON.stringify(res);if(same||profile.role!=='owner')return;
  const {error}=await client.from('smoke_weekly').update({results:res}).eq('id',r.id);if(!error)r.results=res}
 function swPick(u,i){if(profile.role!=='owner')return '';
  return `<select onchange="swAssign(${i},this.value)"><option value="">${u.pid?'':'Pick product…'}</option>${SW.products.filter(p=>!u.size||!p.size||p.size===u.size).map(p=>`<option value="${p.id}" ${u.pid===p.id?'selected':''}>${esc(p.name)} (${p.size||'?'}s)</option>`).join('')}</select>`}
