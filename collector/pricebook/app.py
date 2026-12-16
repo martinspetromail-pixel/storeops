@@ -2,6 +2,7 @@ import os, sys, getpass, json, time, re, ctypes
 from pathlib import Path
 from core import *
 import storeops_upload as su
+import pricecheck as pc
 dll_dir=os.add_dll_directory(str(Path(sys.executable).parent))
 import win32crypt, msvcrt
 root=Path(os.environ['LOCALAPPDATA'])/'StoreOpsSalesMix'
@@ -211,6 +212,22 @@ def disable():
     startup(False)
     log("Scheduling disabled. Report history retained.")
 
+def price_check(force=False):
+    """Weekly price check for StoreOps Price compare: Friday-Sunday, at most once every 6 days (option 18 = now).
+    Never stops or delays the Sales Mix work: any problem is logged and left for next week."""
+    cfg=load()
+    if not cfg.get('storeops_key'): return
+    today=now().date()
+    last=cfg.get('price_last')
+    if not force:
+        if today.weekday() not in (4,5,6): return
+        if last and (today-date.fromisoformat(last)).days<6: return
+    try:
+        pc.run(pc.PriceClient(cfg.get('storeops_url') or su.DEFAULT_URL,cfg['storeops_key']),log=log)
+        cfg=load();cfg['price_last']=str(today);save(cfg)
+    except Exception as e:
+        log("Price check not done ("+type(e).__name__+": "+str(e)[:200]+"). Sales reports are not affected; it will try again.")
+
 def batch(cfg,manual=False):
     """Oldest first. 1) send saved PDFs (no Edge), 2) collect the missing ones in Edge, each uploaded right away.
     Returns 'done', 'later' (StoreOps not reachable: try again soon) or 'paused' (needs a person)."""
@@ -227,6 +244,7 @@ def batch(cfg,manual=False):
         else: items.append((d,s))
     if not items:
         log("No outstanding jobs due now.")
+        price_check()
         return 'done'
     for d,s in items:
         if send_one(s,d,rec,c)=='later':
@@ -242,6 +260,7 @@ def batch(cfg,manual=False):
         if not rec.has(s,d) and not (rec.last_error(s,d) or {}).get('stop'):
             log("Not confirmed by StoreOps yet. Will try again.")
             return 'later'
+    price_check()
     return 'done'
 
 def schedule(resume=False):
@@ -325,9 +344,11 @@ def main():
         print(" 15  Record actual calendar clicks - already signed in")
         print(" 16  Check PDFs and StoreOps connection - no upload")
         print(" 17  Upload saved PDFs for a date range - no Edge")
+        print(" 18  Weekly price check now - reads your saved product links slowly")
         choice=input("> ").strip()
         if choice=="16": attempt(diagnose,day)
         if choice=="17": attempt(upload_range)
+        if choice=="18": price_check(force=True)
         if choice=="14": attempt(lambda:run(day,only="1053"))
         if choice=="15":
             import guide
