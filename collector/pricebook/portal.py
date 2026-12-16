@@ -350,29 +350,26 @@ def dates(w,fresh,dt,log,settings):
             if len(values)==2 and all(datetime.strptime(v,"%m/%d/%Y").strftime("%m/%d/%Y")==dt for v in values): return True
     wait(confirmed,8)
 
-def on_pricebook(w):
-    """True when an Edge window's own address bar shows the Pricebook site (any page on it)."""
-    return location(w) in ("verified","different path")
-
 def close_pricebook(edge,log,seconds=15):
-    """Pricebook won't open a second time while it is already open, so close any Edge window that is on Pricebook first.
-    Only whole windows with Pricebook as their only tab: a window that also has other tabs is left alone and the run stops,
-    so nothing else open in Edge is lost."""
-    open_=[w for w in windows() if edge_window(w,edge) and on_pricebook(w)]
+    """Pricebook won't open a second time while it is already open, so close every Edge window first (the owner doesn't
+    use Edge for anything else, 16 Dec). If a window won't close (e.g. a "leave this page?" question), end Edge."""
+    open_=[w for w in windows() if edge_window(w,edge)]
     if not open_: return 0
-    for w in open_:
-        if len([n for n in nodes(w) if n.ControlTypeName=="TabItemControl"])>1:
-            raise Stop("Pricebook is open in an Edge window with other tabs. Close Pricebook there, then press R.")
-    log("Closing Pricebook already open in Edge ("+str(len(open_))+" window"+("s" if len(open_)>1 else "")+")")
+    log("Closing Edge first ("+str(len(open_))+" window"+("s" if len(open_)>1 else "")+" open)")
     handles={w.NativeWindowHandle for w in open_}
     for w in open_:
         try: w.GetWindowPattern().Close()
         except Exception: pass
+    gone=lambda:not any(edge_window(w,edge) and w.NativeWindowHandle in handles for w in windows())
     end=time.monotonic()+seconds
     while time.monotonic()<end:
-        if not any(w.NativeWindowHandle in handles for w in windows()): return len(open_)
+        if gone(): return len(open_)
         time.sleep(.5)
-    raise Stop("Pricebook didn't close (a question may be open in its window). Close it, then press R.")
+    log("Edge didn't close by itself. Ending Edge.")
+    subprocess.run(["taskkill","/IM","msedge.exe","/F"],capture_output=True)
+    time.sleep(3)
+    if not gone(): raise Stop("Edge didn't close. Close it, then press R.")
+    return len(open_)
 
 def collect(site,day,settings,log):
     folder=Path(settings["downloads"])

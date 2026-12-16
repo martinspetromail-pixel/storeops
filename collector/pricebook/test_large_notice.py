@@ -114,57 +114,47 @@ class Test(unittest.TestCase):
 
 
 class ClosePricebook(unittest.TestCase):
-    """Pricebook won't open twice: windows already on it are closed first; other Edge windows are never touched."""
+    """Pricebook won't open twice, so every Edge window is closed first (the owner doesn't use Edge otherwise).
+    Windows that aren't Edge (the Sales Mix console, other browsers) are never touched."""
     def setUp(self):
         self.log = []
 
-    def edge(self, url, tabs=1, h=1, closes=True):
-        kids = [c('', 'TabItemControl') for _ in range(tabs)]
-        w = c('Edge', 'WindowControl', kids, 'Chrome_WidgetWin_1'); w.NativeWindowHandle = h; w.url = url
-        w.closed = False
-        def close(w=w):
-            if closes: w.closed = True
-        w.GetWindowPattern = lambda w=w, close=close: NS(Close=close)
+    def win(self, h, edge=True, tabs=1, closes=True):
+        w = c('w', 'WindowControl', [c('', 'TabItemControl') for _ in range(tabs)], 'Chrome_WidgetWin_1')
+        w.NativeWindowHandle = h; w.edge = edge; w.closed = False
+        w.GetWindowPattern = lambda w=w: NS(Close=lambda: setattr(w, 'closed', w.closed or closes))
         return w
 
-    def run_close(self, wins, **kw):
+    def setup(self, wins):
         p = load([])
-        live = lambda: [w for w in wins if not w.closed]
-        p.windows = live
-        p.edge_window = lambda w, e: True
-        p.location = lambda w: ('verified' if '/portal/' in w.url else 'different path') if w.url.startswith('https://' + p.HOST + '/') else 'different host'
-        with patch('time.sleep'):
-            return p, p.close_pricebook('edge', self.log.append, **kw)
+        p.windows = lambda: [w for w in wins if not w.closed]
+        p.edge_window = lambda w, e: w.edge
+        return p
 
-    def test_closes_pricebook_leaves_the_rest(self):
-        pb = self.edge('https://ctppricebook.corp.ad.ctc/default.asp?x=1', h=1)
-        pb2 = self.edge('https://ctppricebook.corp.ad.ctc/portal/welcome.htm', h=2)
-        mail = self.edge('https://outlook.office.com/mail', h=3)
-        p, n = self.run_close([pb, pb2, mail])
-        self.assertEqual(n, 2)
-        self.assertTrue(pb.closed and pb2.closed)
-        self.assertFalse(mail.closed)
-        self.assertIn('Closing Pricebook already open', self.log[0])
+    def test_closes_every_edge_window_even_with_tabs(self):
+        a, b, chrome = self.win(1, tabs=4), self.win(2), self.win(3, edge=False)
+        p = self.setup([a, b, chrome])
+        with patch('time.sleep'):
+            self.assertEqual(p.close_pricebook('edge', self.log.append), 2)
+        self.assertTrue(a.closed and b.closed); self.assertFalse(chrome.closed)
 
     def test_nothing_open_nothing_done(self):
-        mail = self.edge('https://outlook.office.com/mail')
-        p, n = self.run_close([mail])
-        self.assertEqual(n, 0); self.assertFalse(mail.closed); self.assertEqual(self.log, [])
+        p = self.setup([self.win(3, edge=False)])
+        self.assertEqual(p.close_pricebook('edge', self.log.append), 0); self.assertEqual(self.log, [])
 
-    def test_window_with_other_tabs_is_left_alone(self):
-        pb = self.edge('https://ctppricebook.corp.ad.ctc/portal/x', tabs=3)
-        p = load([])
-        p.windows = lambda: [pb]; p.edge_window = lambda w, e: True; p.location = lambda w: 'verified'
-        with self.assertRaises(p.Stop) as e:
-            p.close_pricebook('edge', self.log.append)
-        self.assertFalse(pb.closed)
-        self.assertIn('other tabs', str(e.exception))
+    def test_stuck_window_ends_edge(self):
+        stuck = self.win(1, closes=False)
+        p = self.setup([stuck])
+        ran = []
+        def kill(cmd, **kw):
+            ran.append(cmd); stuck.closed = True
+        with patch('time.sleep'), patch('time.monotonic', side_effect=[0, 1, 100]), patch('subprocess.run', kill):
+            self.assertEqual(p.close_pricebook('edge', self.log.append), 1)
+        self.assertEqual(ran, [['taskkill', '/IM', 'msedge.exe', '/F']])
 
-    def test_window_that_wont_close_stops_the_run(self):
-        pb = self.edge('https://ctppricebook.corp.ad.ctc/portal/x', closes=False)
-        p = load([])
-        p.windows = lambda: [w for w in [pb] if not w.closed]; p.edge_window = lambda w, e: True; p.location = lambda w: 'verified'
-        with patch('time.sleep'), patch('time.monotonic', side_effect=[0, 1, 100]):
+    def test_edge_that_wont_end_stops_the_run(self):
+        p = self.setup([self.win(1, closes=False)])
+        with patch('time.sleep'), patch('time.monotonic', side_effect=[0, 1, 100]), patch('subprocess.run'):
             with self.assertRaises(p.Stop):
                 p.close_pricebook('edge', self.log.append)
 
