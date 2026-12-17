@@ -25,6 +25,7 @@ for n in zin.namelist():
         d = clean_sheet(d.decode(), n.endswith('/sheet1.xml')).encode()
     elif n == 'xl/workbook.xml':
         d = re.sub(rb'<calcPr([^>]*)/>', rb'<calcPr\1 fullCalcOnLoad="1"/>', d)
+        d = re.sub(rb'<mc:AlternateContent[^>]*>(?:(?!</mc:AlternateContent>).)*absPath.*?</mc:AlternateContent>', b'', d, flags=re.S)   # the owner's file path
     elif n == 'xl/_rels/workbook.xml.rels':
         d = re.sub(rb'<Relationship [^>]*customXml[^>]*/>', b'', d)
     elif n == '_rels/.rels':
@@ -38,3 +39,25 @@ for n in zin.namelist():
         d = re.sub(rb'<Company>[^<]*</Company>', b'<Company></Company>', d)
     zout.writestr(zin.getinfo(n), d)
 zout.close()
+
+# The printout copies the workbook's own look: write the layout of one 4-week tab (print area A1:O40) as JSON
+# next to the template. Cells: [font size, bold, align, left, right, top, bottom border, diagonal-up, fill, number format, text].
+import json, openpyxl
+wbk = openpyxl.load_workbook(src); ws = wbk['Weeks 45-48']; first = wbk['Weeks 1-4']   # later tabs copy their headings from Weeks 1-4
+B = lambda s: {'thin': 1, 'double': 2, 'medium': 3}.get(s or '', 0)
+cells = {}
+for row in ws.iter_rows(min_row=1, max_row=40, max_col=15):
+    for c in row:
+        b = c.border; fill = c.fill.fill_type
+        cells[c.coordinate] = [c.font.sz or 10, 1 if c.font.b else 0, c.alignment.horizontal or '', B(b.left.style), B(b.right.style), B(b.top.style), B(b.bottom.style),
+                               1 if (b.diagonalUp and b.diagonal and b.diagonal.style) else 0, 'gray' if fill == 'gray0625' else '', c.number_format,
+                               next((v for v in (c.value, first[c.coordinate].value if c.row == 4 else None) if isinstance(v, str) and not v.startswith('=')), '')]   # printed text (headings, day letters, Total)
+widths = [8.43] * 15
+for cd in ws.column_dimensions.values():   # a <col> entry can cover several columns (min..max)
+    for i in range(cd.min, min(cd.max, 15) + 1): widths[i - 1] = cd.width
+layout = {'cols': widths,
+          'rows': [ws.row_dimensions[r].height or 12.75 for r in range(1, 41)],
+          'merges': [str(m) for m in ws.merged_cells.ranges],
+          'margins': {k: getattr(ws.page_margins, k) for k in ('left', 'right', 'top', 'bottom', 'header', 'footer')},
+          'footer': (ws.oddFooter.center.text or ''), 'title': ws['A1'].value, 'cells': cells}
+json.dump(layout, open(out.replace('-template.xlsx', '-layout.json'), 'w'), separators=(',', ':'))

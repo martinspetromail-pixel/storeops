@@ -149,19 +149,49 @@ async function fsSave(){const d=FS.draft;if(!d)return;d.station=($('fsStation')?
  catch(e){if(btn)btn.disabled=false;toast("Couldn't save: "+(e.message||e))}}
 
 /* ---------- printing and Excel ---------- */
-function fsPrintDoc(storeId,station,sheet,block){const name=fsStoreName(storeId);
- return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Gasoline Shrinkage Control Log - ${esc(name)}</title><style>
- @page{size:letter landscape;margin:8mm}body{font-family:Arial,Helvetica,sans-serif;margin:0;color:#000}
- h1{text-align:center;font-size:16px;margin:0 0 6px}h1 u{display:inline-block;min-width:120px}
- table{border-collapse:collapse;width:100%;font-size:10.5px}th,td{border:1px solid #000;padding:1.5px 4px;text-align:right;white-space:nowrap}
- th{text-align:center;background:#eee}td.l{text-align:left}tr.tot td{font-weight:bold;background:#f2f2f2}tr.wk td{border-top:2px solid #000}
- .neg{color:#000}.ft{font-size:9px;margin-top:4px;text-align:right}</style></head><body>
- <h1>Gasoline Shrinkage Control Log - Station # <u>${esc(station||'')}</u> &nbsp; <span style="font-weight:normal;font-size:12px">(${esc(name)} · ${esc(block.label)}, ${block.year})</span></h1>
- ${fsSheetTable(sheet).replace(/<tr><td class="l">(\d+)<\/td>/g,'<tr class="wk"><td class="l">$1</td>')}
- <div class="ft">Printed by StoreOps ${esc(new Date().toLocaleString('en-CA'))}</div></body></html>`}
+/* The printout is drawn from the workbook's own layout (templates/fuel-shrink-layout.json, made from the owner's file by
+   tools/make_shrink_template.py): the same column widths, row heights, Arial sizes, borders, slashed % boxes, dotted cells,
+   margins, centring and footer as printing the tab from Excel — with the numbers Excel would show (General, d-mmm-yy, 0.00, #DIV/0!). */
+const FS_LAYOUT_URL='./templates/fuel-shrink-layout.json';let FS_LAYOUT=null;
+async function fsLayout(){if(!FS_LAYOUT){const r=await fetch(FS_LAYOUT_URL);if(!r.ok)throw new Error('The print layout did not load. Refresh while online.');FS_LAYOUT=await r.json()}return FS_LAYOUT}
+const FS_STATIONS={'Kincardine':'1053','Port Elgin':'1083'};// used until a photo or import gives the station
+const fsStation=(storeId,station)=>station||FS_STATIONS[fsStoreName(storeId)]||'';
+const fsXlNum=v=>{if(v==null)return '';const r=Math.round(v*10)/10;return String(r)};// Excel "General"
+const fsXlDate=s=>{const d=fsD(s);return d.getUTCDate()+'-'+d.toLocaleString('en-CA',{month:'short',timeZone:'UTC'}).replace('.','')+'-'+String(d.getUTCFullYear()).slice(2)};// d-mmm-yy
+const fsXlPct=(shrink,sales)=>sales?(shrink/sales*100).toFixed(2):'#DIV/0!';// =(Shrink/Sales)*100, 0.00
+/* What each cell shows on one tab: A1 title (from the layout), J1 station, and per week: week #, dates, days, totals, YTD. */
+function fsTabValues(sheet,station){const v={J1:station};const parts=[['D','E','F','G','rul'],['H','I','J','K','pul'],['L','M','N','O','dsl']];
+ sheet.forEach((w,b)=>{const r0=5+9*b;v['A'+r0]=String(w.week);
+  w.rows.forEach((r,i)=>{v['C'+(r0+i)]=fsXlDate(r.date);if(r.vals)for(const [d,s,k,,f] of parts){v[d+(r0+i)]=fsXlNum(fsNum(r.vals[f+'_delivery']));v[s+(r0+i)]=fsXlNum(fsNum(r.vals[f+'_sales']));v[k+(r0+i)]=fsXlNum(fsNum(r.vals[f+'_shrink']))}});
+  [[r0+7,w.total],[r0+8,w.ytd]].forEach(([row,t])=>{for(const [d,s,k,p,f] of parts){v[d+row]=fsXlNum(t[f+'_delivery']);v[s+row]=fsXlNum(t[f+'_sales']);v[k+row]=fsXlNum(t[f+'_shrink']);v[p+row]=fsXlPct(t[f+'_shrink'],t[f+'_sales'])}})});
+ return v}
+function fsPrintDoc(L,storeId,station,sheet,block){
+ const rows=block.weeks===1?13:40,cols='ABCDEFGHIJKLMNO'.split(''),vals=fsTabValues(sheet,fsStation(storeId,station));
+ const px=w=>Math.trunc(((256*w+Math.trunc(128/7))/256)*7);// Excel column width → pixels (Arial 10)
+ const span={},hidden=new Set();for(const m of L.merges){const [a,z]=m.split(':'),[,c1,r1]=a.match(/([A-Z]+)(\d+)/),[,c2,r2]=z.match(/([A-Z]+)(\d+)/);if(+r1>rows)continue;
+  span[a]={rs:+r2-+r1+1,cs:cols.indexOf(c2)-cols.indexOf(c1)+1};for(let r=+r1;r<=+r2;r++)for(let c=cols.indexOf(c1);c<=cols.indexOf(c2);c++)if(r!==+r1||c!==cols.indexOf(c1))hidden.add(cols[c]+r)}
+ const bd=n=>n===2?'2.25pt double #000':n?(n===3?'1.5pt':'0.75pt')+' solid #000':'none';
+ const cell=ref=>{const s=L.cells[ref]||[10,0,'',0,0,0,0,0,'','General',''];let [sz,b,al,l,r,t,bo,dg,fill,,txt]=s;
+  // a merged box takes its right/bottom border from its last cell, like Excel
+  const sp=span[ref];if(sp){const [,c,rw]=ref.match(/([A-Z]+)(\d+)/);const last=L.cells[cols[cols.indexOf(c)+sp.cs-1]+(+rw+sp.rs-1)];if(last){r=r||last[4];bo=bo||last[6]}}
+  const val=vals[ref]!=null?vals[ref]:txt;const num=val!==''&&!isNaN(+val);
+  const cls=dg?' class="dg"':fill==='gray'?' class="gy"':'';
+  return `<td${sp?` rowspan="${sp.rs}" colspan="${sp.cs}"`:''}${cls} style="font-size:${sz}pt;${b?'font-weight:bold;':''}text-align:${al||(num?'right':'left')};border-left:${bd(l)};border-right:${bd(r)};border-top:${bd(t)};border-bottom:${bd(bo)}">${esc(val)}</td>`};
+ let body='';for(let r=1;r<=rows;r++){body+=`<tr style="height:${L.rows[r-1]}pt">`+cols.filter(c=>!hidden.has(c+r)).map(c=>cell(c+r)).join('')+'</tr>'}
+ const m=L.margins,W=11-m.left-m.right,H=8.5-m.top-m.bottom;
+ return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(L.title)} ${esc(fsStation(storeId,station))} - ${esc(block.label)}</title><style>
+ @page{size:11in 8.5in;margin:0}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+ html,body{margin:0;padding:0}body{font-family:Arial,Helvetica,sans-serif;color:#000}
+ .page{position:relative;width:11in;height:8.5in;overflow:hidden}
+ .area{position:absolute;left:${m.left}in;top:${m.top}in;width:${W}in;height:${H}in;display:flex;align-items:center;justify-content:center}
+ table{border-collapse:collapse;table-layout:fixed}td{padding:0 1.5pt;white-space:nowrap;overflow:hidden;vertical-align:bottom;line-height:1.1}
+ .ft{position:absolute;left:0;right:0;bottom:${m.footer}in;text-align:center;font-size:10pt}
+ td.dg{background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' preserveAspectRatio='none' viewBox='0 0 10 10'%3E%3Cline x1='0' y1='10' x2='10' y2='0' stroke='black' stroke-width='0.75' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E") 0 0/100% 100% no-repeat}
+ td.gy{background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'%3E%3Crect width='1' height='1' fill='black'/%3E%3C/svg%3E") 0 0/3pt 3pt}</style></head><body><div class="page"><div class="area">
+ <table><colgroup>${L.cols.map(w=>`<col style="width:${px(w)*0.75}pt">`).join('')}</colgroup>${body}</table></div><div class="ft">${esc(L.footer)}</div></div></body></html>`}
 function fsPrintHtml(html){return new Promise(res=>{const f=document.createElement('iframe');f.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0';f.setAttribute('aria-hidden','true');
  f.onload=()=>{try{f.contentWindow.focus();f.contentWindow.print()}catch(e){console.warn('print',e)}setTimeout(res,2000);setTimeout(()=>f.remove(),60000)};f.srcdoc=html;document.body.appendChild(f);window._fsLastPrint=html;(window._fsPrints=window._fsPrints||[]).push(html)})}
-function fsPrint(){fsPrintHtml(fsPrintDoc(FS.storeId,FS.station,fsBuildSheet(FS.days,FS.start,FS.block.weeks),FS.block))}
+async function fsPrint(){try{fsPrintHtml(fsPrintDoc(await fsLayout(),FS.storeId,FS.station,fsBuildSheet(FS.days,FS.start,FS.block.weeks),FS.block))}catch(e){toast(e.message||String(e))}}
 /* Fill the yearly workbook. Day cells D–F, H–J, L–N of each tab; rows 5, 14, 23, 32 start the tab's 4 weeks.
    'Weeks 1-4'!C5 (Monday of week 1) and J1 (station #) set the year and station; every other date and total is a formula,
    and the template tells Excel to recalculate when it opens. */
@@ -183,7 +213,7 @@ async function fsFillTemplate(year,station,days){await payScript('./vendor/fflat
  return fflate.zipSync(z)}
 async function fsExcel(){const b=FS.block;if(!b)return;
  try{const r=await client.from('fuel_shrink_days').select('*').eq('store_id',FS.storeId).gte('log_date',fsWeek1(b.year)).lt('log_date',fsWeek1(b.year+1)).order('log_date');if(r.error)throw r.error;
-  const out=await fsFillTemplate(b.year,FS.station,new Map((r.data||[]).map(x=>[x.log_date,x])));
+  const out=await fsFillTemplate(b.year,fsStation(FS.storeId,FS.station),new Map((r.data||[]).map(x=>[x.log_date,x])));
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([out],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
   a.download=`Gasoline Shrinkage Control Log - ${fsStoreName(FS.storeId)} - ${b.year}.xlsx`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
  catch(e){toast("Couldn't make the Excel file: "+(e.message||e))}}
@@ -232,9 +262,9 @@ async function fsPoll(){if(!profile||FS._polling)return;const sids=fsAutoStores(
    const blocks=[fsBlock(u.first_date||dateISO())];const lb=fsBlock(u.last_date||u.first_date||dateISO());if(lb.start!==blocks[0].start)blocks.push(lb);// an upload across two tabs prints both
    const station=u.station||(await client.from('fuel_shrink_uploads').select('station').eq('store_id',u.store_id).not('station','is',null).order('created_at',{ascending:false}).limit(1)).data?.[0]?.station||'';
    for(const bk of blocks){const d=await client.from('fuel_shrink_days').select('*').eq('store_id',u.store_id).gte('log_date',fsWeek1(bk.year)).lte('log_date',fsBlockEnd(bk));
-    await fsPrintHtml(fsPrintDoc(u.store_id,station,fsBuildSheet(new Map((d.data||[]).map(x=>[x.log_date,x])),bk.start,bk.weeks),bk))}
+    await fsPrintHtml(fsPrintDoc(await fsLayout(),u.store_id,station,fsBuildSheet(new Map((d.data||[]).map(x=>[x.log_date,x])),bk.start,bk.weeks),bk))}
    if(page==='fuelshrink'&&FS.storeId===u.store_id){FS.uploads.forEach(x=>{if(x.id===u.id)x.printed_at=new Date().toISOString()});fsDrawUploads()}}}
  catch(e){console.warn('fuel shrink auto print',e)}finally{FS._polling=false}}
 setInterval(fsPoll,60000);setTimeout(fsPoll,8000);
 
-Object.assign(window,{fsImportPick,fsImportSave,fsParseWorkbook,fsFillTemplate,fsBlock,FS,renderFuelShrink,fsPickStore,fsSetStart,fsShift,fsPrint,fsExcel,fsAddPhotos,fsRead,fsSet,fsAddRow,fsDelRow,fsCancel,fsSave,fsOpenUpload,fsReprint,fsToggleAuto,fsPoll,fsBuildSheet,fsWeekNo,fsMonday,fsPrintDoc,leadNav});
+Object.assign(window,{fsImportPick,fsImportSave,fsParseWorkbook,fsFillTemplate,fsBlock,FS,renderFuelShrink,fsPickStore,fsSetStart,fsShift,fsPrint,fsExcel,fsAddPhotos,fsRead,fsSet,fsAddRow,fsDelRow,fsCancel,fsSave,fsOpenUpload,fsReprint,fsToggleAuto,fsPoll,fsBuildSheet,fsWeekNo,fsMonday,fsPrintDoc,fsLayout,fsTabValues,leadNav});
