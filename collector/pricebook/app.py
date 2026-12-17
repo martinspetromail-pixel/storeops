@@ -212,7 +212,7 @@ def disable():
     log("Scheduling disabled. Report history retained.")
 
 def batch(cfg,manual=False):
-    """Last week newest first, then older days oldest first. 1) send saved PDFs (no Edge), 2) collect the missing ones in Edge, each uploaded right away.
+    """Newest first. 1) send saved PDFs (no Edge), 2) collect the missing ones in Edge, each uploaded right away.
     Returns 'done', 'later' (StoreOps not reachable: try again soon) or 'paused' (needs a person)."""
     rec=su.Receipts(root)
     c=client(cfg)
@@ -253,7 +253,7 @@ def schedule(resume=False):
     if not resume:
         default=cfg.get('first',str(now().date()-timedelta(days=1)))
         print("Daily at 1 PM Eastern. Both stores' Sales Mix go to StoreOps for the previous day.")
-        print("Missing dates are processed immediately: the last week first (newest first), then older days.")
+        print("Missing dates are processed immediately, newest first (working backwards).")
         first=input("First sales date YYYY-MM-DD ["+default+"]: ").strip() or default
         start=date.fromisoformat(first)
         if start>=now().date(): return print("Choose yesterday or earlier.")
