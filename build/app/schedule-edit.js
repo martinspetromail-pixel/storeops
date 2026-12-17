@@ -58,6 +58,8 @@ async function seSave(id){const sh=id?(scheduleMonthRows||[]).find(x=>x.id===id)
   for(const d of new Set([date,sh?.work_date].filter(Boolean))){const lock=await seLockReason(store,d);if(lock)warn.push(`${d}: ${lock} Changing it here won't change what was sent.`)}
   if(warn.length&&!confirm(warn.join('\n\n')+'\n\nSave anyway?')){btn.disabled=false;return}
   const shift_name=seCategory(store,start)||`${seFmt(start)}-${seFmt(end)}`;
+  // v63: a new person on the shift gets it right away, with its pending tasks (no accepting needed)
+  if(sh&&sh.employee_id!==emp){const {error}=await client.rpc('owner_move_shift',{p_schedule_id:id,p_to_employee_id:emp,p_note:null});if(error)throw error}
   if(sh){const {error}=await client.from('schedules').update({employee_id:emp,work_date:date,start_time:start,end_time:end,shift_name}).eq('id',id);if(error)throw error}
   else{const {error}=await client.from('schedules').insert({store_id:store,employee_id:emp,work_date:date,start_time:start,end_time:end,shift_name});if(error)throw error;
    for(const tr of (tasks||[]).filter(t=>t.store_id===store&&!t.target_schedule_id&&(t.one_off_date?t.one_off_date===date:(!Array.isArray(t.days_of_week)||t.days_of_week.includes(new Date(date+'T12:00:00').getDay())))&&(String(t.shift_name).toLowerCase()==='all'||String(t.shift_name).toLowerCase()===shift_name.toLowerCase())))
