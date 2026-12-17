@@ -35,7 +35,14 @@ class Recovery(unittest.TestCase):
         self.assertFalse(again.has("1053",date(2026,12,12)))
     def test_newyear(self):
         self.assertEqual(latest(datetime(2027,1,1,13,tzinfo=TZ)),date(2026,12,31))
-        self.assertEqual([d for d,_ in queue(self.rec,("1053",),'2026-12-30',datetime(2027,1,1,13,tzinfo=TZ))],[date(2026,12,30),date(2026,12,31)])
+        self.assertEqual([d for d,_ in queue(self.rec,("1053",),'2026-12-30',datetime(2027,1,1,13,tzinfo=TZ))],[date(2026,12,31),date(2026,12,30)])
+    def test_long_catch_up_works_backwards(self):
+        # A year back: newest first, all the way back to Jan 1.
+        p=[d for d,_ in queue(self.rec,("1053",),'2026-01-01',datetime(2026,12,17,13,tzinfo=TZ))]
+        self.assertEqual(p[:3],[date(2026,12,16),date(2026,12,15),date(2026,12,14)])
+        self.assertEqual(p[-1],date(2026,1,1))
+        self.assertEqual(p,sorted(p,reverse=True))
+        self.assertEqual(len(p),350)
     def test_daylight_saving(self):
         # Clocks change at 2 AM on these Sundays; 1 PM Toronto still decides the due day.
         for spring in (datetime(2027,3,14,12,59,tzinfo=TZ),datetime(2027,3,14,13,tzinfo=TZ)):
