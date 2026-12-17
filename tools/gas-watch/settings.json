@@ -1,0 +1,24 @@
+{
+  "Towns": [
+    {
+      "Name": "Kincardine",
+      "Search": "Kincardine, ON",
+      "Localities": ["Kincardine"],
+      "MyStationName": "Canadian Tire|Gas\\+",
+      "MyStationAddress": ""
+    },
+    {
+      "Name": "Port Elgin",
+      "Search": "Port Elgin, ON",
+      "Localities": ["Port Elgin", "Saugeen Shores"],
+      "MyStationName": "Canadian Tire|Gas\\+",
+      "MyStationAddress": ""
+    }
+  ],
+  "AlertWhenCheaperByAtLeast": 0.1,
+  "IgnorePricesOlderThanHours": 24,
+  "StartHour": 6,
+  "EndHour": 22,
+  "DesktopPopup": true,
+  "PhoneTopic": ""
+}

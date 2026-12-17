@@ -1,0 +1,55 @@
+{
+  "proposed_only": true,
+  "examples": [
+    {
+      "file": "PortElgin_SalesMix_2026-12-14.pdf",
+      "fields": {
+        "report_type": "sales_mix",
+        "business_unit": "1083",
+        "business_date": "2026-12-14",
+        "sha256": "88c219c77324bcaa790895a8e6da0af0049bcf5a982a062c0a13d12f92a9aa8a"
+      },
+      "example_created": {
+        "report_type": "sales_mix",
+        "business_unit": "1083",
+        "business_date": "2026-12-14",
+        "sha256": "88c219c77324bcaa790895a8e6da0af0049bcf5a982a062c0a13d12f92a9aa8a",
+        "status": "stored",
+        "report_id": "example-1083"
+      },
+      "example_duplicate": {
+        "report_type": "sales_mix",
+        "business_unit": "1083",
+        "business_date": "2026-12-14",
+        "sha256": "88c219c77324bcaa790895a8e6da0af0049bcf5a982a062c0a13d12f92a9aa8a",
+        "status": "duplicate",
+        "report_id": "example-1083"
+      }
+    },
+    {
+      "file": "Kincardine_SalesMix_2026-12-14.pdf",
+      "fields": {
+        "report_type": "sales_mix",
+        "business_unit": "1053",
+        "business_date": "2026-12-14",
+        "sha256": "1f1f5b91c614283936bec7759e6fb31f3f2b7a15746b8ec5fd6a7232bfd1fa10"
+      },
+      "example_created": {
+        "report_type": "sales_mix",
+        "business_unit": "1053",
+        "business_date": "2026-12-14",
+        "sha256": "1f1f5b91c614283936bec7759e6fb31f3f2b7a15746b8ec5fd6a7232bfd1fa10",
+        "status": "stored",
+        "report_id": "example-1053"
+      },
+      "example_duplicate": {
+        "report_type": "sales_mix",
+        "business_unit": "1053",
+        "business_date": "2026-12-14",
+        "sha256": "1f1f5b91c614283936bec7759e6fb31f3f2b7a15746b8ec5fd6a7232bfd1fa10",
+        "status": "duplicate",
+        "report_id": "example-1053"
+      }
+    }
+  ]
+}

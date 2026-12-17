@@ -36,6 +36,16 @@ def main():
             ok('list view shows the delivery and tasks', 'LCBO delivery' in ag and 'staff task' in ag, ag[:300])
             page.screenshot(path='/tmp/cal_list.png',full_page=True)
             page.click('text=Month'); page.wait_for_selector('.cal-grid'); page.screenshot(path='/tmp/cal_month.png',full_page=True)
+            # v63 paydays: every 2nd Thursday from 26 Nov 2026, green box with 💲
+            ok('payday maths', page.evaluate("['2026-11-26','2026-12-10','2026-12-24','2027-01-07'].every(PAY.isPayday)&&!PAY.isPayday('2026-12-17')&&!PAY.isPayday('2026-12-11')"))
+            page.evaluate("calState.month='2026-12';calDraw()"); pc=page.query_selector_all('.cal-cell.cal-payday')
+            ok('Dec 2026 month shows paydays 10 and 24 in green with 💲', [c.query_selector('.cal-num').inner_text() for c in pc]==['10 💲 Payday','24 💲 Payday'], str([c.inner_text() for c in pc]))
+            ok('payday box is green', 'rgb(220, 252, 231)' in page.evaluate("getComputedStyle(document.querySelector('.cal-payday')).backgroundColor"))
+            page.evaluate("calDayModal('2026-12-24')"); ok('day pop-up says payday', '💲 Payday' in page.inner_text('#modal')); page.evaluate("closeModal()")
+            nextpay=page.evaluate("(()=>{let d=dateISO();for(let i=0;i<14;i++){if(PAY.isPayday(d))return d;d=calAddDays(d,1)}})()")
+            page.evaluate("calView('agenda')"); page.wait_for_selector('.cal-agenda')
+            ok('list view shows the next payday', page.evaluate(f"!!document.querySelector(`.cal-day[onclick*=\"{nextpay}\"] .cal-paybar`)"))
+            page.evaluate("calToday();"); page.wait_for_timeout(800); page.evaluate("calView('month')"); page.wait_for_selector('.cal-grid')
             # day modal + mark sent
             page.evaluate(f"calDayModal('{mon}')"); page.wait_for_selector('#modal >> text=Sent'); m=page.inner_text('#modal')
             ok('day shows both stores', 'Kincardine' in m and 'Port Elgin' in m and m.count('Beer Store order')==2)
@@ -64,6 +74,9 @@ def main():
             ok('staff are sent to Home instead of the calendar', page.evaluate('page')=='dashboard' and not page.is_visible('.cal-grid'))
             ok('staff menu has no Calendar', 'Calendar' not in page.inner_text('nav, #nav, .sidebar, body').split('Home')[0] and not page.query_selector("[onclick*=\"go('calendar')\"]"))
             ok('staff Home has no Today card', not page.query_selector('#dashTodayCard'))
+            page.evaluate("scheduleMonth='2026-12';go('schedule')"); page.wait_for_selector('.schedule-grid',timeout=10000)
+            pd=[c.query_selector('.schedule-date b').inner_text() for c in page.query_selector_all('.schedule-cell.schedule-payday')]
+            ok('staff My Schedule: paydays 10 and 24 Dec in green with 💲', pd==['10 💲 Payday','24 💲 Payday'], str(pd))
             ok('no browser errors', not [e for e in errs if 'shift_transfers' not in e and 'follow' not in e and 'WebSocket' not in e and 'net::' not in e and 'status of 4' not in e], str(errs)[:400])
         finally: srv.terminate()
     print(f"{sum(r[1] for r in results)}/{len(results)} passed")

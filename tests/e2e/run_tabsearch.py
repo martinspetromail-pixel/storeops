@@ -20,13 +20,31 @@ def main():
             page.evaluate(f"tabGot('{CAN}')"); page.wait_for_selector('#tabFind')
             ok('unknown barcode opens the name search', "isn't in the price list" in page.inner_text('#modal'))
             page.fill('#tabFind','red bull 250'); page.wait_for_selector('.tab-hit'); hits=page.inner_text('#tabHits')
-            ok('"red bull 250" finds the 250 ml cans, not the 355', 'RedB Ener 250ml' in hits and 'RedB Enr SF 250ml' in hits and '355ml' not in hits, hits)
+            ok('"red bull 250" finds the 250 ml cans before the 355', 'RedB Ener 250ml' in hits and 'RedB Enr SF 250ml' in hits and ('355ml' not in hits or hits.index('355ml')>hits.rindex('250ml')), hits)
             ok('results show the price each', '$2.21 each' in hits, hits)
             page.click('.tab-hit:has-text("RedB Ener 250ml")'); page.fill('#tabQty','2'); page.click('#tabAddBtn'); page.wait_for_timeout(1500)
             r=sql(f"select item_name||'|'||qty||'|'||unit_cost||'|'||barcode||'|'||cost_source from staff_tab_entries where barcode='{CAN}'")
             ok('picked item goes on the tab at its cost, under the scanned barcode', r.startswith(f'RedB Ener 250ml REDB|2.00|2.2125|{CAN}|pricebook cost') and 'picked by name' in r, r)
             ok('tab shows the right total', '$4.43' in page.inner_text('#tabTotal'), page.inner_text('#tabTotal'))
             ok('a pending link is saved', sql(f"select scanned||'|'||item_barcode||'|'||status from tab_barcode_links")==f'{CAN}|180854000101|pending')
+            # v73: Core-Mark short names — everyday names find them (rarer words count more, abbreviations, joined words, brand tags)
+            sql("""insert into tab_items(barcode,name,pb_cost,from_pricebook) values
+              ('061200225938','Bar Hazel 90G FS MDLZ',1.9,true),('061200015560','Dairy Milk FW 90g MDLZ',1.9,true),('061200225914','DairyMilk 90G FS MDLZ',1.9,true),
+              ('061200018639','DairyMilk Crun 90g MDLZ',1.9,true),('061200014129','DairyMilk CrpyR 90g MDLZ',1.9,true),('061200020205','DairyMilk Biscf 90g MDLZ',1.9,true),
+              ('061200000001','DM Frwrks 90G MDLZ',1.9,true),('061200000002','Bar Almd 90G KS MDLZ',1.9,true),('061200000003','Caramilk 50G RS MDLZ',1.2,true),
+              ('055000000001','KitKat 45G RS NEST',1.1,true),('055000000002','Prim A Travel Kit',3,true),('034000000001','Reese PB Cup 46g RS HERS',1.2,true)""")
+            page.evaluate("tabGot('444444444444')"); page.wait_for_selector('#tabFind')
+            def finds(q):
+                page.fill('#tabFind',''); page.fill('#tabFind',q); page.wait_for_timeout(900); page.wait_for_selector('.tab-hit')
+                return [x.strip() for x in page.eval_on_selector_all('.tab-hit b','els=>els.map(e=>e.textContent)')]
+            h=finds('dairy milk hazelnut 90g'); ok('"dairy milk hazelnut 90g" puts Bar Hazel 90G first', h[0]=='Bar Hazel 90G FS MDLZ', h)
+            h=finds('dairy milk fireworks'); ok('abbreviations and DM: "dairy milk fireworks" finds "DM Frwrks"', h[0]=='DM Frwrks 90G MDLZ', h)
+            h=finds('almond 90'); ok('"almond" finds "Almd"', 'Bar Almd 90G KS MDLZ' in h[:2], h)
+            h=finds('kit kat'); ok('"kit kat" finds KitKat first', h[0]=='KitKat 45G RS NEST', h)
+            h=finds('cadbury caramilk'); ok('brand name matches the supplier tag ("cadbury" = MDLZ)', h[0]=='Caramilk 50G RS MDLZ', h)
+            h=finds('reeses peanut butter cup'); ok('"reeses peanut butter cup" finds "Reese PB Cup"', h[0]=='Reese PB Cup 46g RS HERS', h)
+            h=finds('red bull 250'); ok('red bull search still finds 250 ml cans first, not the 355', h[0].startswith('RedB') and '250ml' in h[0] and '355ml' not in ' '.join(h[:2]), h)
+            page.click('#modal >> text=Cancel')
             page.evaluate(f"tabGot('{CAN}')"); page.wait_for_selector('#modal >> text=$2.21 each')
             ok('next scan of that can finds it straight away', 'RedB Ener 250ml' in page.inner_text('#modal'))
             page.click('#modal >> text=Cancel')

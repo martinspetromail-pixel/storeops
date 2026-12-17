@@ -18,6 +18,8 @@ PAY.r2=x=>Math.round((x+Number.EPSILON)*100)/100;
 PAY.periodOf=iso=>{const k=Math.floor(PAY.diff(iso,PAY.ANCHOR)/14);const start=PAY.add(PAY.ANCHOR,k*14),end=PAY.add(start,13);
  return {start,end,submit:PAY.add(end,1),payday:PAY.add(end,7)}};
 PAY.periodStarting=start=>PAY.periodOf(start);
+/* v63: payday is the Thursday a week after each period ends (every 2 weeks) */
+PAY.isPayday=iso=>((PAY.diff(iso,PAY.add(PAY.ANCHOR,20))%14)+14)%14===0;
 /* the period to work on: the one that just ended until it is sent, otherwise the current one */
 PAY.defaultPeriod=(today,submitted)=>{const cur=PAY.periodOf(today),prev=PAY.periodOf(PAY.add(cur.start,-1));
  return (!submitted?.has(prev.start)&&today<=prev.payday)?prev:cur};

@@ -229,17 +229,27 @@ function swCountSave(pid,next){const p=SW.products.find(x=>x.id===pid);if(!p)ret
 /* ---------- owner: weekly use, ideal inventory and suggested order ---------- */
 const swLineProd=l=>(l.pid&&SW.products.find(p=>p.id===l.pid))||swMatch(l.name,l.sku,l.size);
 const SW_COVER=1.5;   // with no Ideal set, order up to 1.5 weeks of use (one week plus a cushion until the next delivery)
+// Packs per product from invoice lines (cartons of 8 or 10, single packs, else the product's carton size).
+function swInvoicePacks(items){const m=new Map();
+ for(const it of items){const text=it.description||'',size=(swSizeFrom(text)||swSizeFrom(it.pack_size||''));const p=swMatch(text,it.product_code,size);if(!p)continue;
+  const q=+it.quantity_cases||0,u=+it.units_per_case||0;m.set(p.id,(m.get(p.id)||0)+(u===8||u===10?q*u:u===1?q:q*swProdPC(p)))}
+ return m}
+// Live on hand: on the store's newest finished count, Core-Mark / Imperial invoices dated on or after the count day are stock
+// received after the count, so they are added to the on-hand numbers (sales since the count aren't known until the next count).
+async function swReceivedSince(r){if(r.status==='draft')return {};
+ const nx=await client.from('smoke_weekly').select('id').eq('store_id',r.store_id).gt('count_date',r.count_date).neq('status','draft').limit(1);
+ if(nx.error)throw nx.error;if((nx.data||[]).length)return {};
+ const {invs,items}=await swDeliveries(r.count_date,'9999-12-31');
+ return {since:swInvoicePacks(items),sinceInvs:invs.map(i=>i.supplier+' '+pwDateLabel(i.invoice_date))}}
 // Weekly use per product = (last count + delivered − this count) ÷ weeks between the counts.
 async function swLoadOrder(){const r=SW.rec,key=r.id+'|'+r.count_date;if(SW.ord?.key===key)return;SW.ord={key,loading:true,use:new Map()};
- try{if(!SW.prev||SW.prev.count_date>=r.count_date){SW.ord={key,use:new Map(),none:true};return}
-  const {invs,items}=await swDeliveries(SW.prev.count_date,r.count_date),inn=new Map(),last=new Map(),now=new Map();
-  for(const it of items){const text=it.description||'',size=(swSizeFrom(text)||swSizeFrom(it.pack_size||''));const p=swMatch(text,it.product_code,size);if(!p)continue;
-   const q=+it.quantity_cases||0,u=+it.units_per_case||0;inn.set(p.id,(inn.get(p.id)||0)+(u===8||u===10?q*u:u===1?q:q*swProdPC(p)))}
+ try{const since=await swReceivedSince(r);if(!SW.prev||SW.prev.count_date>=r.count_date){SW.ord={key,use:new Map(),none:true,...since};return}
+  const {invs,items}=await swDeliveries(SW.prev.count_date,r.count_date),inn=swInvoicePacks(items),last=new Map(),now=new Map();
   for(const l of SW.prev.counts||[]){if(!swCounted(l))continue;const p=swLineProd(l);if(p)last.set(p.id,(last.get(p.id)||0)+swPacks(l))}
   for(const l of r.counts){if(!swCounted(l))continue;const p=swLineProd(l);if(p)now.set(p.id,(now.get(p.id)||0)+swPacks(l))}
   const weeks=Math.max(1,Math.round((Date.parse(r.count_date)-Date.parse(SW.prev.count_date))/864e5))/7,use=new Map();
   for(const [pid,n] of now){if(!last.has(pid))continue;use.set(pid,Math.max(0,(last.get(pid)+(inn.get(pid)||0)-n)/weeks))}
-  SW.ord={key,use,weeks,invN:invs.length,from:SW.prev.count_date}}
+  SW.ord={key,use,weeks,invN:invs.length,from:SW.prev.count_date,...since}}
  catch(e){SW.ord={key,use:new Map(),err:e.message||String(e)}}
  finally{const el=$('swForms');if(el&&SW.rec===r)el.innerHTML=swFormsHtml()}}
 function swOrderFor(p,tot){const pc=swProdPC(p),use=SW.ord?.use?.get(p.id);
@@ -289,9 +299,12 @@ function swFormRows(sup){const r=SW.rec;
   const x=byPid.get(p.id)||{cartons:0,packs:0};x.cartons+=+l.cartons||0;x.packs+=+l.packs||0;byPid.set(p.id,x)}
  return swActive().filter(p=>sup==='imperial'?p.supplier==='imperial':p.supplier!=='imperial').map(p=>{const x=byPid.get(p.id);
   // Loose packs past a full carton are shown as cartons, like on the paper form.
-  const pc=swProdPC(p);let car=x?.cartons??null,pk=x?.packs??null;if(x&&pc>1&&pk>=pc){car+=Math.floor(pk/pc);pk=pk%pc}
-  const tot=x?car*pc+pk:null;return {p,car,pk,tot,ord:swOrderFor(p,tot)}})}
-function swFormsHtml(){const f=SW.form,rows=swFormRows(f),missing=rows.filter(x=>x.tot==null).length,own=profile.role==='owner',o=SW.ord||{};
+  // On hand = counted + received since the count (newest count only); shown as cartons + loose packs like the paper form.
+  const pc=swProdPC(p),counted=x?(+x.cartons||0)*pc+(+x.packs||0):null,got=SW.ord?.since?.get(p.id)||0;
+  const tot=counted==null?(got||null):counted+got;let car=null,pk=null;
+  if(tot!=null){if(pc>1){car=Math.floor(tot/pc);pk=tot%pc}else{car=+x?.cartons||0;pk=(+x?.packs||0)+got}}
+  return {p,car,pk,tot,counted,got,ord:swOrderFor(p,tot)}})}
+function swFormsHtml(){const f=SW.form,rows=swFormRows(f),missing=rows.filter(x=>x.counted==null).length,own=profile.role==='owner',o=SW.ord||{};
  if(!o.key||o.key!==SW.rec.id+'|'+SW.rec.count_date)setTimeout(swLoadOrder,0);
  const order=rows.filter(x=>x.ord.qty>0),autoN=rows.filter(x=>x.ord.auto&&x.ord.use!=null).length;
  const fmtUse=u=>u==null?'':(Math.round(u*10)/10);
@@ -300,10 +313,10 @@ function swFormsHtml(){const f=SW.form,rows=swFormRows(f),missing=rows.filter(x=
   <button class="btn small" onclick="swFormCopy()">Copy</button><button class="btn small" onclick="swFormCsv()">⬇ CSV</button>${own?'<button class="btn small" onclick="swProductsModal()">Products</button>':''}</div></div>
   <div class="smalltext">${f==='imperial'?'Same order as the ExtraHub order page and the paper form. Type CAR and PCK into the Inventory on Hand boxes and the order into QTY.':'Same order as the Core-Mark sheet. Use the on-hand numbers and the order column when you order on the Core-Mark website.'}${missing?` · <b>${missing} not counted</b>`:''}</div>
   <div class="smalltext" style="margin-top:4px">${o.loading?'⏳ Working out weekly use…':o.err?`Couldn't work out weekly use: ${esc(o.err)}`:o.none?'Weekly use shows from the second count on.':`Used / wk = last count (${pwDateLabel(o.from)}) + ${o.invN} Core-Mark / Imperial invoice${o.invN===1?'':'s'} − this count. `}
-   Order (QTY, cartons) = Ideal − on hand${autoN?`; where no Ideal is set, ${SW_COVER} weeks of use (shown in grey)`:''}.${order.length?` <b>${order.length} to order, ${order.reduce((a,x)=>a+x.ord.qty,0)} cartons.</b>`:''}
+   ${o.sinceInvs?.length?`<b>On hand = this count + ${o.sinceInvs.length} invoice${o.sinceInvs.length===1?'':'s'} received since (${esc(o.sinceInvs.join(', '))}).</b> `:''}Order (QTY, cartons) = Ideal − on hand${autoN?`; where no Ideal is set, ${SW_COVER} weeks of use (shown in grey)`:''}.${order.length?` <b>${order.length} to order, ${order.reduce((a,x)=>a+x.ord.qty,0)} cartons.</b>`:''}
    ${own&&autoN?` <button class="btn small" onclick="swUseSuggested()">Save weekly-use Ideals for ${autoN}</button>`:''}</div>
-  <div class="table-wrap"><table class="table sw-t"><thead><tr>${f==='imperial'?'<th>Page</th><th>SKU</th>':''}<th>Product</th>${f==='coremark'?'<th>Size</th>':''}<th>CAR</th><th>PCK</th><th>Packs</th><th>Used / wk</th><th>Ideal</th><th>Order (QTY)</th></tr></thead><tbody>
-  ${rows.map(x=>`<tr class="${x.tot==null?'sw-off':''}">${f==='imperial'?`<td>${x.p.form_page||''}</td><td>${esc(x.p.sku||'')}</td>`:''}<td>${esc(x.p.name)}</td>${f==='coremark'?`<td>${x.p.size||''}</td>`:''}<td>${x.car??''}</td><td>${x.pk??''}</td><td>${x.tot??'not counted'}</td>
+  <div class="table-wrap"><table class="table sw-t"><thead><tr>${f==='imperial'?'<th>Page</th><th>SKU</th>':''}<th>Product</th>${f==='coremark'?'<th>Size</th>':''}<th>CAR</th><th>PCK</th><th>Packs</th>${o.since?.size?'<th>Received since</th>':''}<th>Used / wk</th><th>Ideal</th><th>Order (QTY)</th></tr></thead><tbody>
+  ${rows.map(x=>`<tr class="${x.counted==null?'sw-off':''}">${f==='imperial'?`<td>${x.p.form_page||''}</td><td>${esc(x.p.sku||'')}</td>`:''}<td>${esc(x.p.name)}</td>${f==='coremark'?`<td>${x.p.size||''}</td>`:''}<td>${x.car??''}</td><td>${x.pk??''}</td><td>${x.tot??'not counted'}</td>${o.since?.size?`<td>${x.got||''}</td>`:''}
    <td>${fmtUse(x.ord.use)}</td><td>${own?`<input type="number" min="0" class="sw-n" value="${x.p.ideal_cartons??''}" placeholder="${x.ord.auto&&x.ord.target!=null?Math.ceil(x.ord.target/swProdPC(x.p)):''}" onchange="swSetIdeal('${x.p.id}',this.value)">`:(x.p.ideal_cartons??'')}</td>
    <td>${x.ord.qty==null?'':`<b class="${x.ord.auto?'sw-auto':''}">${x.ord.qty||''}</b>`}</td></tr>`).join('')}</tbody></table></div>`}
 function swFormText(sep){const f=SW.form,rows=swFormRows(f);const q=v=>sep===','&&/[",\n]/.test(String(v))?`"${String(v).replace(/"/g,'""')}"`:String(v??'');
@@ -486,7 +499,8 @@ async function swBalance(){const el=$('swBalance');if(!el)return;const r=SW.rec;
    ${matched.length&&profile.role==='owner'?`<details style="margin-top:12px"><summary class="smalltext">Check how invoice and POS lines were matched (${matched.length})</summary>
     <table class="table sw-t"><tbody>${matched.map((u,k)=>`<tr><td><span class="badge">${u.kind==='sale'?'POS sale':'Invoice'+(u.from?' · '+esc(u.from):'')}</span> ${esc(u.text)}${u.code?` <span class="task-meta">${esc(u.code)}</span>`:''}</td><td>${u.qty}${u.carton?' ctn':''}</td><td>${swPick(u,unmatched.length+k)}</td></tr>`).join('')}</tbody></table></details>`:''}`}
  catch(e){el.innerHTML=`<div class="smalltext">Couldn't work out the balance: ${esc(e.message||String(e))}</div>`}}
-async function swStoreResults(res){const r=SW.rec;const same=JSON.stringify(r.results||{})===JSON.stringify(res);if(same||profile.role!=='owner')return;
+async function swStoreResults(res){const r=SW.rec;if(r.results?.shrink_reset)res={...res,shrink_reset:r.results.shrink_reset};  // keep the Tobacco Stock shrinkage reset
+ const same=JSON.stringify(r.results||{})===JSON.stringify(res);if(same||profile.role!=='owner')return;
  const {error}=await client.from('smoke_weekly').update({results:res}).eq('id',r.id);if(!error)r.results=res}
 function swPick(u,i){if(profile.role!=='owner')return '';
  return `<select onchange="swAssign(${i},this.value)"><option value="">${u.pid?'':'Pick product…'}</option>${SW.products.filter(p=>!u.size||!p.size||p.size===u.size).map(p=>`<option value="${p.id}" ${u.pid===p.id?'selected':''}>${esc(p.name)} (${p.size||'?'}s)</option>`).join('')}</select>`}

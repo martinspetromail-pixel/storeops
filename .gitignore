@@ -13,3 +13,5 @@ gmail*script*
 real_paystubs/
 # test artefacts
 tests/e2e/shots/
+# collector: the Windows runtime comes from the V15 zip, not this repo
+collector/pricebook/runtime/
