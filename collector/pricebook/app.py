@@ -212,7 +212,7 @@ def disable():
     log("Scheduling disabled. Report history retained.")
 
 def batch(cfg,manual=False):
-    """Oldest first. 1) send saved PDFs (no Edge), 2) collect the missing ones in Edge, each uploaded right away.
+    """Last week newest first, then older days oldest first. 1) send saved PDFs (no Edge), 2) collect the missing ones in Edge, each uploaded right away.
     Returns 'done', 'later' (StoreOps not reachable: try again soon) or 'paused' (needs a person)."""
     rec=su.Receipts(root)
     c=client(cfg)
@@ -253,7 +253,7 @@ def schedule(resume=False):
     if not resume:
         default=cfg.get('first',str(now().date()-timedelta(days=1)))
         print("Daily at 1 PM Eastern. Both stores' Sales Mix go to StoreOps for the previous day.")
-        print("Missing dates are processed immediately, oldest first.")
+        print("Missing dates are processed immediately: the last week first (newest first), then older days.")
         first=input("First sales date YYYY-MM-DD ["+default+"]: ").strip() or default
         start=date.fromisoformat(first)
         if start>=now().date(): return print("Choose yesterday or earlier.")
@@ -262,7 +262,7 @@ def schedule(resume=False):
         todo=queue(rec,STORES,start,now())
         cached=[x for x in todo if (root/str(x[0])/filename(x[1],x[0])).exists()]
         print(len(todo),"store-days due now:",len(cached),"from saved PDFs,",len(todo)-len(cached),"to collect in Edge.")
-        if todo: print("   from",todo[0][0],"to",todo[-1][0])
+        if todo: print("   from",min(d for d,_ in todo),"to",max(d for d,_ in todo))
         for s,name in STORES.items():
             n=sum(1 for d,x in todo if x==s)
             if n: print("  ",name,n,"day(s)")
