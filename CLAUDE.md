@@ -4,7 +4,7 @@ StoreOps is Martin's staff and operations PWA for his two Canadian Tire gas and 
 
 ## Versions and deploys (Martin asked for this 18 Dec 2026, after a deploy wiped other sessions' live work)
 
-**Current state:** live is **v77**. The next version is **v78**. Update these two numbers in the same commit as every deploy.
+**Current state:** live is **v78**. The next version is **v79**. Update these two numbers in the same commit as every deploy.
 
 - **`main` always matches what is live.** Nothing goes live that is not in `main`.
 - **Start every session from the latest `main`.** Before any work, run `git fetch origin` and merge `origin/main` into your branch.
@@ -21,6 +21,7 @@ History: v66 went live 15 Dec 2026 ( v65 = Dec 14 work + Sales Mix auto import +
 - v75 went live 18 Dec: Sales reports page shows each month (Older/Newer), loads every report, fits a phone. Sales Mix collector fix 6 sends missing days newest first. Merged all branches up to v74. From here on, `main` = live.
 - v76 went live 18 Dec: Trends no longer freezes. Each stored Sales Mix report is downloaded and read once for Alcohol Profit, Tobacco Profit and Trends (it was up to three times), four at a time. Tobacco costs are worked out once per store. New test run_trends_speed.py. No migrations or edge functions.
 - v77 went live 18 Dec: Tobacco Stock no longer freezes. Product matching is remembered within each calculation, each product name is read once, and the page redraws at most once a frame while reports load (also speeds up Tobacco Profit, shrinkage, Cost check). New test run_tobstock_speed.py. No migrations or edge functions.
+- v78 went live 18 Dec: move tobacco between stores on Tobacco Stock (⇄ button, moves list with Undo; on hand and shrinkage count the moves). Core-Mark order + Add product searches as you type, like the alcohol order. New test run_tobmove.py. Migration v44zz_tobacco_transfers applied (new table smoke_transfers). No edge functions.
 
 ## Martin's rules (always follow these)
 
