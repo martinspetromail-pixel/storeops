@@ -5,7 +5,8 @@
 exec(open('run_e2e.py').read().split('\ndef main():')[0])
 import hashlib, datetime, uuid
 PORT = 54441
-today = datetime.date.today()
+from zoneinfo import ZoneInfo
+today = datetime.datetime.now(ZoneInfo('America/Toronto')).date()  # the app's dateISO() is Toronto time
 D = lambda n: (today - datetime.timedelta(days=n)).isoformat()
 
 

@@ -58,7 +58,7 @@ def main():
             page.on('dialog', lambda d: d.accept('Office PC 2') if d.type == 'prompt' else d.accept())
             login(page, 'owner@test'); page.wait_for_selector('#smxDash', timeout=180000)
             dash = page.inner_text('#smxDash')
-            ok('owner home: imports by itself and lists missing days', 'Sales reports missing:' in dash and 'Kincardine Sat, Dec 12' in dash and 'Imported 2 reports automatically' in dash, dash)
+            ok('owner home: imports by itself and lists missing days', 'Sales reports missing:' in dash and 'Imported 2 reports automatically' in dash and page.evaluate("smxMissing().some(m=>m.store.name==='Kincardine'&&m.day==='2026-12-12')"), dash)
             st = sql("select business_unit||':'||status||':'||coalesce(import_note,'') from sales_reports where business_date='2026-12-14' order by business_unit")
             ok('synthetic reports imported without asking (no alcohol in them)', st.count(':imported:No beer, wine or liquor to take off stock.') == 2, st)
             ok('a report that reads another date is not imported, and flagged', 'Not imported' in sql(f"select check_error from sales_reports where id='{wrong}'") and sql(f"select status from sales_reports where id='{wrong}'") == 'stored' and sql(f"select count(*) from alcohol_imports where store_id='{PE}' and period_start='2026-01-01'") == '0')
@@ -98,6 +98,26 @@ def main():
             page.click(f"button[onclick=\"smxRevoke('{nid}')\"]"); page.wait_for_timeout(1000)
             ok('turn off: the key stops working', post('/functions/v1/salesmix-upload?action=ping', b'{}', {'X-StoreOps-Device': newkey})[0] == 401)
 
+            ctx.close()
+
+            # a whole year and more (owner, 18 Dec): every report loads (not just the first 500), month by month, on a phone
+            sql(f"""insert into sales_reports(store_id,business_unit,business_date,sha256,size_bytes,file_path,file_name,device_id,status,imported_at,import_note)
+             select '{KC}','1053',d::date,md5(d::text)||md5('x'||d::text),1,'{KC}/old/'||d::date||'.pdf','old.pdf','{dev}','imported',now(),'old'
+             from generate_series('2024-01-01'::date,'2026-11-30'::date,'1 day') d""")
+            ctx, page = new_page(b, FPORT, errs); login(page, 'owner@test'); page.set_viewport_size({'width': 412, 'height': 900}); page.evaluate("go('salesreports')"); page.wait_for_selector('#smxOlder', timeout=60000)
+            n = page.evaluate("SMX.rows.length")
+            ok('all reports load, past 1000', n >= 1068, n)
+            ok('days received starts at the latest month', 'Days received' in page.inner_text('#smxGridCard') and page.is_disabled('#smxNewer'))
+            for _ in range(2): page.click('#smxOlder')
+            g = page.inner_text('#smxGridCard')
+            mon = sql("select to_char(date_trunc('month',now()-interval '1 day')-interval '2 months','FMMonth YYYY')")
+            nd = sql("select extract(day from date_trunc('month',now()-interval '1 day')-interval '1 month'-interval '1 day')::int")
+            ok('older months: two steps back, every day of that month', mon in g and f'Kincardine {nd} of {nd} days' in g and f'Port Elgin 0 of {nd} days' in g and page.locator('#smxGridCard tbody tr').count() == int(nd), g[:200])
+            while not page.is_disabled('#smxOlder'): page.click('#smxOlder')
+            ok('goes back to the first month', 'January 2024' in page.inner_text('#smxGridCard'), page.inner_text('#smxGridCard')[:80])
+            wide = page.evaluate("()=>[document.documentElement.scrollWidth,window.innerWidth]")
+            ok('fits a phone screen (no sideways scrolling)', wide[0] <= wide[1] + 1, wide)
+            ok('sender shown without a wide table', 'Last heard from' in page.inner_text('#smxBody') and page.locator('.smx-dev').count() >= 1)
             ctx.close()
 
             # staff: no menu item, no rows, no files
