@@ -6,7 +6,7 @@ function payPhotoModal(){const own=selectedStoreId!=='ALL'?selectedStoreId:'';co
  modal(`<h2>Read a schedule photo</h2><div class="smalltext">Take the photo straight on, in good light, with the whole week in the frame. Claude reads each shift — including stickers and handwritten changes — and you check every reading next to the photo before it's used for payroll.</div>
  <div class="field"><label>Store</label><select id="pphStore">${stores.map(s=>`<option value="${s.id}" ${s.id===own?'selected':''}>${esc(s.name)}</option>`).join('')}</select></div>
  <div class="field"><label>Week starting (Friday)</label><select id="pphWeek">${weeks.map(w=>`<option value="${w}">${payFmt(w)}</option>`).join('')}<option value="">Read it from the photo</option></select></div>
- <div class="field"><label>Photo</label><input id="pphFile" type="file" accept="image/*" capture="environment"></div><div id="pphMsg" class="smalltext"></div>
+ <div class="field"><label>Photo</label><input id="pphFile" type="file" accept="image/*"></div><div id="pphMsg" class="smalltext"></div>
  <div class="modal-actions"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" id="pphGo" onclick="payPhotoRead()">Read photo</button></div>`)}
 
 async function payPhotoShrink(file){const url=URL.createObjectURL(file);const img=new Image();await new Promise((ok,bad)=>{img.onload=ok;img.onerror=()=>bad(new Error('That file is not a photo this browser can open (iPhone HEIC: set the camera to "Most Compatible").'));img.src=url});
