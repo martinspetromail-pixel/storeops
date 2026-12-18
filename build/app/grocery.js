@@ -14,6 +14,10 @@ const groStore=()=>selectedStoreId&&selectedStoreId!=='ALL'?selectedStoreId:null
 const groStoreName=()=>stores.find(s=>s.id===GRO.store)?.name||'';
 const groAddDays=(d,n)=>{const x=new Date(d+'T12:00:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10)};
 const groRound=()=>{try{return Number(localStorage.getItem('storeops_gro_round'))||1}catch(e){return 1}};
+// Tobacco and alcohol are ordered on their own pages (Tobacco Stock, Alcohol), so the Core-Mark list leaves them off unless the owner set the item to Core-Mark.
+const GRO_OTHER_RE=/cigar|cigs?\b|tobac|vape|vapou?r|heated tob|smokl|nicotine|zonnic|\bcig paper|rolling paper|beer|wine|liquor|spirits|alcohol|lcbo/i;
+const groOtherPage=it=>!it.order_from&&GRO_OTHER_RE.test(it.department||'');
+const groCmUom=()=>{try{return localStorage.getItem('storeops_cm_uom_gro')||'CS'}catch(e){return 'CS'}};
 async function groRpcAll(fn,args){const out=[];for(let n=0;;n+=1000){const {data,error}=await client.rpc(fn,args).range(n,n+999);if(error)throw error;out.push(...(data||[]));if((data||[]).length<1000)return out}}
 
 async function groLoad(){
@@ -51,7 +55,7 @@ async function renderOrders(){
  // which suppliers have items selling in the newest report
  let counts=new Map();
  if(GRO.imports.length){const sold=await groRpcAll('storeops_grocery_sold',{p_store:GRO.store,p_since:groAddDays(GRO.imports[0].period_start,-1)}).catch(()=>[]);GRO.soldNow=sold;
-  for(const r of sold){const it=GRO.byKey.get(r.pos_key);if(!it||it.order_skip)continue;const k=groInfo(it).sk;counts.set(k,(counts.get(k)||0)+1)}}
+  for(const r of sold){const it=GRO.byKey.get(r.pos_key);if(!it||it.order_skip)continue;const k=groInfo(it).sk;if(k==='core'&&groOtherPage(it))continue;counts.set(k,(counts.get(k)||0)+1)}}
  for(const k of ['core','walm'])if(!counts.has(k))counts.set(k,0);
  const pri=k=>k==='core'?0:k==='walm'?1:2;const tabs=[...counts.entries()].sort((a,b)=>pri(a[0])-pri(b[0])||b[1]-a[1]);
  if(!GRO.sup||!counts.has(GRO.sup))GRO.sup='core';
@@ -72,12 +76,12 @@ async function groDrawSup(){
  box.innerHTML='<div class="smalltext">Working out the order…</div>';
  let sold;try{sold=await groRpcAll('storeops_grocery_sold',{p_store:GRO.store,p_since:last.sales_through})}catch(e){box.innerHTML=`<div class="error">${esc(e.message)}</div>`;return}
  const carry=new Map((Array.isArray(last.lines)?last.lines:[]).map(l=>[l.barcode,Number(l.carry||0)]));const rows=new Map();const th=groRound();
- const add=(it,u)=>{if(!it||it.order_skip)return;const inf=groInfo(it);if(inf.sk!==sk)return;const r=rows.get(it.barcode)||{it,inf,sold:0,carry:carry.get(it.barcode)||0};r.sold+=u;rows.set(it.barcode,r)};
+ let other=0;const add=(it,u)=>{if(!it||it.order_skip)return;const inf=groInfo(it);if(inf.sk!==sk)return;if(sk==='core'&&groOtherPage(it)){other++;return}const r=rows.get(it.barcode)||{it,inf,sold:0,carry:carry.get(it.barcode)||0};r.sold+=u;rows.set(it.barcode,r)};
  for(const s of sold)add(GRO.byKey.get(s.pos_key),Number(s.units)||0);
  for(const [bc,cv] of carry)if(cv&&!rows.has(bc))add(GRO.byBc.get(bc),0);
  const list=[...rows.values()].map(r=>{r.need=groQ(r.sold+r.carry);r.suggested=r.need>0?Math.max(0,Math.floor(r.need/r.inf.mult+(1-th)+1e-9)):0;r.order=r.suggested;return r});
  const thru=sold[0]?.sales_through||last.sales_through;
- GRO.view={sk,last,thru,list};groDrawList();
+ GRO.view={sk,last,thru,list,other};groDrawList();
 }
 function groDrawList(){
  const v=GRO.view,box=$('groSup'),name=groSupName(v.sk);if(!box||!v)return;
@@ -94,9 +98,25 @@ function groDrawList(){
  ${on.map(r=>{const i=v.list.indexOf(r);return `<tr><td>${esc(r.it.name)}<div class="smalltext">${r.inf.code?'#'+esc(r.inf.code)+' · ':''}${esc(r.it.department||'')} · <span title="where this supplier choice came from">${esc(r.inf.how)}</span> <a href="#" onclick="groItemModal('${esc(r.it.barcode)}');return false">⚙</a></div></td><td>${groQ(r.sold)}</td><td>${groQ(r.carry)||''}</td><td>${r.inf.mult}</td><td><input type="number" min="0" step="1" inputmode="numeric" value="${r.order}" style="width:60px" onchange="groSetQty(${i},this.value)">${r.order!==r.suggested?`<div class="smalltext">suggested ${r.suggested}</div>`:''}</td><td>${r.inf.cost!=null?groMoney(r.order*r.inf.mult*r.inf.cost):'—'}</td></tr>`}).join('')||`<tr><td colspan="6">Nothing to order from ${esc(name)} yet.</td></tr>`}
  </tbody></table></div>
  <div style="margin-top:8px"><b>${on.length} items · ${on.reduce((a,r)=>a+r.order,0)} packs (${groQ(units)} units)</b>${cost?` · est. ${groMoney(cost)} before tax`:''}</div>
- <div class="toolbar" style="gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn" onclick="groAddItem()">+ Add item</button><button class="btn" onclick="groCsv()" ${on.length?'':'disabled'}>⬇ ${v.sk==='walm'?'Shopping list':'Order file'} (CSV)</button><button class="btn primary" onclick="groMarkOrdered()">✓ I placed this order</button><button class="btn" onclick="groHistory()">Past orders</button></div>
+ <div class="toolbar" style="gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn" onclick="groAddItem()">+ Add item</button>${v.sk==='core'?`<button class="btn primary" onclick="groCmExport()" ${on.length?'':'disabled'}>⬇ Core-Mark import file</button>`:''}<button class="btn" onclick="groCsv()" ${on.length?'':'disabled'}>⬇ ${v.sk==='walm'?'Shopping list':v.sk==='core'?'Order list':'Order file'} (CSV)</button><button class="btn ${v.sk==='core'?'':'primary'}" onclick="groMarkOrdered()">✓ I placed this order</button><button class="btn" onclick="groHistory()">Past orders</button></div>
+ ${v.sk==='core'?`<div class="smalltext" style="margin-top:8px">The import file is for Customer First: upload it there, check the cart, then tap ✓ I placed this order. Unit of measure <input id="groUom" value="${esc(groCmUom())}" maxlength="4" style="width:52px" onchange="groSetUom(this.value)"> (first time: try a 1-item order to check Core-Mark accepts it). ${v.other?`${v.other} tobacco and alcohol item${v.other>1?'s are':' is'} left off: they're ordered on Tobacco Stock and Alcohol.`:''}</div>`:''}
  ${groLinkHint(v.sk)}`;
 }
+function groSetUom(v){v=String(v||'').trim().toUpperCase();if(!/^[A-Z]{1,4}$/.test(v)){toast('Unit of measure is a short code like CS');$('groUom').value=groCmUom();return}try{localStorage.setItem('storeops_cm_uom_gro',v)}catch(e){}toast('Saved')}
+// Core-Mark Customer First import (same layout as the tobacco order, tstCmFile): SKU,UPC,UOM,Quantity,Shelf Tags.
+// Uses the Core-Mark item # when known, else the item's UPC. Same item # twice is added together.
+function groCmLines(){const v=GRO.view,uom=groCmUom(),by=new Map();
+ for(const r of v.list.filter(r=>r.order>0).sort((a,b)=>a.it.name.localeCompare(b.it.name))){const sku=String(r.inf.code||'').trim(),upc=sku?'':String(r.it.barcode||'').trim(),k=(sku||'U'+upc);
+  const l=by.get(k)||{sku,upc,uom,qty:0,name:r.it.name};l.qty+=r.order;by.set(k,l)}
+ return [...by.values()]}
+function groCmFile(lines){const q=x=>/[",\r\n]/.test(String(x))?`"${String(x).replace(/"/g,'""')}"`:String(x);
+ return '\ufeff'+['SKU,UPC,UOM,Quantity,Shelf Tags',...lines.map(l=>[q(l.sku),q(l.upc),q(l.uom),String(l.qty),''].join(','))].join('\r\n')+'\r\n'}
+function groCmExport(){const lines=groCmLines();if(!lines.length)return;
+ const bad=lines.filter(l=>!l.sku&&!l.upc);if(bad.length)return toast(`${bad[0].name} has no Core-Mark item # or UPC`);
+ if(lines.some(l=>!(l.qty>=1&&l.qty<=9999)))return toast('Quantities must be 1 to 9,999');
+ const text=groCmFile(lines),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'application/vnd.ms-excel'}));
+ a.download=`CoreMark_Import_Store_Items_${groStoreName().replace(/\s+/g,'_')}_${dateISO()}.xls`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500);
+ const n=lines.filter(l=>!l.sku).length;toast(`Import file downloaded${n?` · ${n} item${n>1?'s':''} by UPC (no Core-Mark # yet)`:''}. Upload it in Customer First, then tap ✓ I placed this order.`)}
 function groSetRound(x){try{localStorage.setItem('storeops_gro_round',x)}catch(e){}groDrawSup()}
 function groSetQty(i,val){const n=Number(val);if(!Number.isInteger(n)||n<0)return toast('Whole packs only');GRO.view.list[i].order=n;groDrawList()}
 function groAddItem(){const q=prompt('Item name or barcode');if(!q)return;const k=q.replace(/[^A-Za-z0-9%]/g,'').toUpperCase();
@@ -188,4 +208,5 @@ function groHelp(){modal(`<h2>How suggested orders work</h2><ul class="smalltext
  <li><b>Where each item comes from:</b> the supplier you last bought it from on an invoice (so items you buy at Walmart move to the Walmart list once a Walmart receipt is in StoreOps), otherwise its pricebook supplier. You can override any item under Item settings.</li>
  <li><b>How much:</b> what sold since your last order from that supplier, in that supplier's pack size. Part packs carry forward, and ordering more than sold counts against the next order. It assumes the shelves were full at the starting point.</li>
  <li><b>Shadow mode:</b> keep ordering as usual. When the supplier's invoice comes into StoreOps, compare it with the suggestion, then use the invoice as your order so the next suggestion starts from there.</li>
+ <li><b>Core-Mark upload:</b> ⬇ Core-Mark import file makes the Customer First upload sheet from your pricebook's Core-Mark item numbers (UPC when there's none). Tobacco and alcohol are left off; they're ordered on Tobacco Stock and Alcohol.</li>
  <li>Shrink, damage and theft aren't in sales, so check fast sellers now and then.</li></ul><div class="modal-actions"><button class="btn primary" onclick="closeModal()">OK</button></div>`)}
