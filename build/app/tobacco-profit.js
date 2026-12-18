@@ -63,12 +63,7 @@ async function tprParseSince(sid){const st=TPR.stores[sid],c=st.count;if(!c)retu
 async function tprParseChosen(sid){const st=TPR.stores[sid];
  for(const id of TPR.chosen[sid]){if(st.parsed[id])continue;const imp=st.imports.find(i=>i.id===id);if(!imp?.file_path)continue;await tprParseOne(sid,imp)}}
 async function tprParseOne(sid,imp){const st=TPR.stores[sid];if(!imp?.file_path)return;{const id=imp.id;
-  const ck='storeops_tpr2_'+(imp.file_sha256||imp.id);let items=null;
-  try{items=JSON.parse(localStorage.getItem(ck)||'null')}catch(e){}
-  if(!items){const {data,error}=await client.storage.from(imp.bucket||'storeops-alcohol').download(String(imp.file_path).split('\n')[0]);if(error)throw new Error('Could not open a stored sales report: '+error.message);
-   const r=AP().parseSalesAll(await alcPdfLines(await data.arrayBuffer()),{reductions:true});
-   items=r.items.filter(i=>TPR_DEPT.test(i.department||'')).map(i=>({key:i.key,name:i.name,department:i.department,units:i.units,net:i.net,red:i.red||0}));
-   try{localStorage.setItem(ck,JSON.stringify(items))}catch(e){}}
+  const items=(await alcReadSalesReport(imp,'t')).t;
   st.parsed[id]=items;tprDraw(sid)}}
 
 /* ---------- the numbers ---------- */
@@ -94,13 +89,15 @@ function tprCostMap(st){const out=new Map();
 function tprFamily(p){if(p.kind&&p.kind!=='cigarettes')return null;const t=swTokens(p.name);if(!t.length)return null;
  return t[0]==='cc'&&t.includes('next')?'cc next':t[0]}
 function tprCompute(sid){const st=TPR.stores[sid];if(!st?.ready)return null;
+ // v76: Trends works out one report at a time; st._memo keeps the costs, product matches and on-hand counts between them.
+ const M=st._memo,match=M?(clean=>{const k=clean;if(!M.m.has(k))M.m.set(k,swMatch(clean,null,swSizeFrom(clean),st.products));return M.m.get(k)}):(clean=>swMatch(clean,null,swSizeFrom(clean),st.products));
  const chosen=TPR.chosen[sid].map(id=>st.imports.find(i=>i.id===id)).filter(Boolean).filter(i=>st.parsed[i.id]).sort((a,b)=>a.period_start.localeCompare(b.period_start));if(!chosen.length)return {empty:true};
  const days=chosen.reduce((a,i)=>a+alcDays(i.period_start,i.period_end),0),perMonth=APR_MONTH/days,perWeek=7/days;
- const costs=tprCostMap(st),byP=new Map(),unmatched=new Map(),cat={},sup={},progReb=new Map(),soldP=new Map(),netP=new Map();let progTotal=0,net=0,cost=0,costedNet=0,royalty=0,cartonNet=0,cartonPacks=0,cartonCost=0,packNet=0,packPacks=0,packCost=0;
+ const costs=M?(M.costs||(M.costs=tprCostMap(st))):tprCostMap(st),byP=new Map(),unmatched=new Map(),cat={},sup={},progReb=new Map(),soldP=new Map(),netP=new Map();let progTotal=0,net=0,cost=0,costedNet=0,royalty=0,cartonNet=0,cartonPacks=0,cartonCost=0,packNet=0,packPacks=0,packCost=0;
  const add=(g,k,n,c,kp)=>{const o=g[k]=g[k]||{net:0,costedNet:0,cost:0,keep:0};o.net+=n;if(c!=null){o.costedNet+=n;o.cost+=c;o.keep+=kp}};
  for(const imp of chosen)for(const it of st.parsed[imp.id]){const {clean,carton}=tprClean(it.name),c0=tprCat(it.department,it.name);
   net+=it.net;
-  const p=swMatch(clean,null,swSizeFrom(clean),st.products);const packs=it.units*(carton||1);
+  const p=match(clean);const packs=it.units*(carton||1);
   const cpp=p&&costs.get(p.id)?costs.get(p.id).carton/tprPC(p):null;
   // Program rebates count even when the item has no cost yet (they don't depend on it).
   const rb=tprItemRebate(it,clean,carton,imp,progReb);progTotal+=rb;if(p){soldP.set(p.id,(soldP.get(p.id)||0)+it.units*(carton||1));netP.set(p.id,(netP.get(p.id)||0)+it.net)}
@@ -109,12 +106,12 @@ function tprCompute(sid){const st=TPR.stores[sid];if(!st?.ready)return null;
   if(c0==='Cigarettes'){if(carton){cartonNet+=it.net;cartonPacks+=packs;cartonCost+=c}else{packNet+=it.net;packPacks+=packs;packCost+=c}}
   const x=byP.get(p.id)||{p,net:0,cost:0,packs:0,royalty:0,cat:c0,costFrom:costs.get(p.id)};x.net+=it.net;x.cost+=c;x.packs+=packs;x.royalty+=corp;byP.set(p.id,x)}
  // On hand from the latest submitted weekly tobacco count.
- const onHand=new Map();for(const l of st.count?.counts||[]){if(!(l.cartons!=null||l.packs!=null))continue;const p=(l.pid&&st.products.find(x=>x.id===l.pid))||swMatch(l.name,l.sku,l.size,st.products);if(p)onHand.set(p.id,(onHand.get(p.id)||0)+(+l.cartons||0)*tprPC(p)+(+l.packs||0))}
+ const onHand=M?.onHand||new Map();if(!M?.onHand)for(const l of st.count?.counts||[]){if(!(l.cartons!=null||l.packs!=null))continue;const p=(l.pid&&st.products.find(x=>x.id===l.pid))||swMatch(l.name,l.sku,l.size,st.products);if(p)onHand.set(p.id,(onHand.get(p.id)||0)+(+l.cartons||0)*tprPC(p)+(+l.packs||0))}
  const rows=[...byP.values()].map(x=>{const keep=x.net-x.cost-x.royalty,w=x.packs*perWeek,oh=onHand.has(x.p.id)?onHand.get(x.p.id):null;
   return {...x,keep,margin:x.net?keep/x.net*100:0,monthNet:x.net*perMonth,monthKeep:keep*perMonth,weekly:w,onHand:oh,weeksLeft:oh!=null&&w>0?oh/w:null,storesIn:[aprStoreName(sid)]}});
- const noCost=st.products.filter(p=>p.active!==false&&!costs.has(p.id));
+ const noCost=st.products.filter(p=>p.active!==false&&!costs.has(p.id));if(M)M.onHand=onHand;
  return {chosen,days,perMonth,net,cost,costedNet,royalty,gross:costedNet-cost+progTotal,rows,cat,sup,unmatched:[...unmatched.values()].sort((a,b)=>b.net-a.net),uNet:[...unmatched.values()].reduce((a,u)=>a+u.net,0),
-  progTotal,progReb,soldP,netP,perWeek,stockUp:tprStockUp(st,soldP,perWeek,sid),cartons:{net:cartonNet,packs:cartonPacks,cost:cartonCost},singles:{net:packNet,packs:packPacks,cost:packCost},countDate:st.count?.count_date||null,noCost,costs}}
+  progTotal,progReb,soldP,netP,perWeek,stockUp:M?[]:tprStockUp(st,soldP,perWeek,sid),cartons:{net:cartonNet,packs:cartonPacks,cost:cartonCost},singles:{net:packNet,packs:packPacks,cost:packCost},countDate:st.count?.count_date||null,noCost,costs}}
 function tprCombine(list){const out={both:true,perMonth:1,net:0,cost:0,costedNet:0,royalty:0,gross:0,uNet:0,cat:{},sup:{},unmatched:[],noCost:[],cartons:{net:0,packs:0,cost:0},singles:{net:0,packs:0,cost:0},stores:[]};const rows=new Map();
  for(const [sid,c] of list){const m=c.perMonth;out.stores.push({sid,from:c.chosen[0].period_start,to:c.chosen.at(-1).period_end,days:c.days,countDate:c.countDate});
   for(const k of ['net','cost','costedNet','royalty','gross','uNet','progTotal'])out[k]=(out[k]||0)+c[k]*m;

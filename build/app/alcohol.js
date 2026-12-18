@@ -296,6 +296,28 @@ async function alcPdfLines(buf){
  if(!alcPdfjs){alcPdfjs=await import('./vendor/pdf.min.mjs');alcPdfjs.GlobalWorkerOptions.workerSrc=new URL('./vendor/pdf.worker.min.mjs',location.href).href}
  const pdf=await alcPdfjs.getDocument({data:new Uint8Array(buf.slice(0))}).promise;return AP().pdfTextLines(pdf);
 }
+// v76: one stored Sales Mix report read once for every page that needs it: the beer & wine lines (Alcohol Profit), the
+// tobacco lines (Tobacco Profit) and the till totals (Trends). Each part is kept on this phone after the first time, and two
+// pages asking for the same report at once share one download. need = the parts wanted ('a', 't', 'v'); a part already
+// on this phone is not downloaded again.
+const alcReportReads=new Map();
+function alcReadSalesReport(imp,need){need=need||'atv';const k=imp.file_sha256||imp.id,keys={a:'storeops_apr_'+k,t:'storeops_tpr2_'+k,v:'storeops_trd2_'+k};
+ const get=key=>{try{return JSON.parse(localStorage.getItem(key)||'null')}catch(e){return null}},put=(key,v)=>{try{localStorage.setItem(key,JSON.stringify(v))}catch(e){}};
+ const out={a:get(keys.a),t:get(keys.t),v:get(keys.v)};if(!(out.v&&Number.isFinite(out.v.net)))out.v=null;
+ if([...need].every(x=>out[x]))return Promise.resolve(out);
+ if(alcReportReads.has(k))return alcReportReads.get(k);
+ const job=(async()=>{const {data,error}=await client.storage.from(imp.bucket||'storeops-alcohol').download(String(imp.file_path).split('\n')[0]);if(error)throw new Error('Could not open a stored sales report: '+error.message);
+  const lines=await alcPdfLines(await data.arrayBuffer());
+  if(!out.a){out.a=AP().parseSalesMix(lines).items.map(i=>({key:i.key,name:i.name,units:i.units,net:i.net}));put(keys.a,out.a)}
+  if(!out.t){out.t=AP().parseSalesAll(lines,{reductions:true}).items.filter(i=>TPR_DEPT.test(i.department||'')).map(i=>({key:i.key,name:i.name,department:i.department,units:i.units,net:i.net,red:i.red||0}));put(keys.t,out.t)}
+  if(!out.v){out.v=alcTillTotals(AP().parseSalesAll(lines));put(keys.v,out.v)}
+  return out})();
+ alcReportReads.set(k,job);job.then(()=>alcReportReads.delete(k),()=>alcReportReads.delete(k));return job}
+// Whole-till sales (every department). Fuel (RUL/PUL/MUL/LSD departments) and lottery (On-Line, Scratch) kept apart.
+const TRD_FUEL=/^(RUL|PUL|MUL|LSD|SUL|ULSD|Diesel)\b/i,TRD_LOTTO=/^(On-?Line|Scratch|Lotto|Lottery|OLG)\b/i;
+function alcTillTotals(r){const v={net:0,fuel:0,lotto:0};
+ for(const i of r.items){const n=+i.net||0,dp=String(i.department||'').trim();v.net+=n;if(TRD_FUEL.test(dp))v.fuel+=n;else if(TRD_LOTTO.test(dp))v.lotto+=n}
+ for(const k in v)v[k]=Math.round(v[k]*100)/100;return v}
 async function alcUploadDoc(kind,sha,file){
  const ext=(file.name.split('.').pop()||'bin').toLowerCase().replace(/[^a-z0-9]/g,'').slice(0,5);const path=`${alcStoreId()}/${kind}/${sha}.${ext}`;
  const {error}=await client.storage.from('storeops-alcohol').upload(path,file,{upsert:false,contentType:file.type||'application/octet-stream'});

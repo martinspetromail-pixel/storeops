@@ -46,11 +46,7 @@ function aprDefaultChoice(imports){const withFile=imports.filter(i=>i.file_path&
  return pick.map(i=>i.id)}
 async function aprParseChosen(sid){const st=APR.stores[sid];
  for(const id of APR.chosen[sid]){if(st.parsed[id])continue;const imp=st.imports.find(i=>i.id===id);if(!imp?.file_path)continue;
-  const ck='storeops_apr_'+(imp.file_sha256||imp.id);let items=null;
-  try{items=JSON.parse(localStorage.getItem(ck)||'null')}catch(e){}
-  if(!items){const {data,error}=await client.storage.from('storeops-alcohol').download(String(imp.file_path).split('\n')[0]);if(error)throw new Error('Could not open a stored sales report: '+error.message);
-   const r=AP().parseSalesMix(await alcPdfLines(await data.arrayBuffer()));items=r.items.map(i=>({key:i.key,name:i.name,units:i.units,net:i.net}));
-   try{localStorage.setItem(ck,JSON.stringify(items))}catch(e){}}
+  const items=(await alcReadSalesReport(imp,'a')).a;
   st.parsed[id]=items;aprDraw()}}
 
 /* ---------- the numbers ---------- */

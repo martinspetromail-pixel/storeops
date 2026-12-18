@@ -9,7 +9,7 @@
    - Wages (estimate): shifts from the schedule (or the final hours) × pay rate + vacation pay, same break rule as Payroll.
    - Cash over / short from Daily Paperwork.
    Nothing here changes the stores' data; it only saves the stock figures in trend_snapshots. */
-const TRD={storeId:'BOTH',by:'week',busy:{},err:{},data:{},shared:null,sharedBusy:false,saved:{}};
+const TRD={storeId:'BOTH',by:'week',busy:{},err:{},data:{},shared:null,sharedBusy:false,saved:{},prog:{}};
 try{const b=localStorage.getItem('storeops_trd_by');if(['day','week','month'].includes(b))TRD.by=b}catch(e){}
 const TRD_COLORS=['#257de0','#f47230','#00b894','#f2a600','#ee7fac','#008a17'],TRD_OTHER='#9aa3ad';
 const TRD_SPAN={day:42,week:26,month:12};
@@ -49,34 +49,36 @@ async function trdLoadShared(){if(TRD.shared||TRD.sharedBusy)return;TRD.sharedBu
  catch(e){TRD.err.shared=e.message||String(e)}
  TRD.sharedBusy=false;trdDraw()}
 // Sales and profit for one store: every stored Sales Mix report, worked out one at a time.
-async function trdLoadStore(sid){if(TRD.data[sid]||TRD.busy[sid])return;TRD.busy[sid]=true;delete TRD.err[sid];trdDraw();
+// v76: each report file is downloaded and read once (beer & wine lines, tobacco lines and the till total together),
+// four at a time; costs and product matches are worked out once per store; the screen updates between reports.
+async function trdLoadStore(sid){if(TRD.data[sid]||TRD.busy[sid])return;TRD.busy[sid]=true;delete TRD.err[sid];TRD.prog[sid]=null;trdDraw();
  try{aprLoadStore(sid);tprLoadStore(sid);
   await trdWait(()=>{if(APR.err[sid])throw new Error(APR.err[sid]);if(TPR.err[sid])throw new Error(TPR.err[sid]);return APR.stores[sid]?.ready&&TPR.stores[sid]?.ready&&!APR.busy[sid]&&!TPR.busy[sid]});
   const imps=APR.stores[sid].imports.filter(i=>i.file_path&&i.period_start&&i.period_end);
-  const aSave=APR.chosen[sid],tSave=TPR.chosen[sid];
-  try{APR.chosen[sid]=imps.map(i=>i.id);TPR.chosen[sid]=imps.map(i=>i.id);await aprParseChosen(sid);await tprParseChosen(sid)}
-  finally{APR.chosen[sid]=aSave;TPR.chosen[sid]=tSave}
-  const reports=[];
-  for(const imp of imps){const tt=await trdReportTotal(imp),total=tt.net;let a=null,t=null;
-   try{APR.chosen[sid]=[imp.id];TPR.chosen[sid]=[imp.id];a=aprCompute(sid);t=tprCompute(sid)}finally{APR.chosen[sid]=aSave;TPR.chosen[sid]=tSave}
-   const alcNet=a&&!a.empty?a.net:0,tobNet=t&&!t.empty?t.net:0;
-   reports.push({id:imp.id,from:imp.period_start,to:imp.period_end,days:alcDays(imp.period_start,imp.period_end),
-    alcNet,tobNet,fuel:tt.fuel,lotto:tt.lotto,otherNet:Math.max(0,total-alcNet-tobNet-tt.fuel-tt.lotto),total,
-    alcKeep:a&&!a.empty?a.gross-a.royalty:0,tobKeep:t&&!t.empty?t.gross-t.royalty:0,
-    noCost:(a&&!a.empty?a.uNet:0)+(t&&!t.empty?t.uNet:0)})}
+  const totals=new Map();let done=0;TRD.prog[sid]={done,of:imps.length};trdDrawSoon();
+  await trdPool(imps,4,async imp=>{totals.set(imp.id,await trdReadReport(sid,imp));TRD.prog[sid]={done:++done,of:imps.length};trdDrawSoon()});
+  const aSave=APR.chosen[sid],tSave=TPR.chosen[sid],tst=TPR.stores[sid],reports=[];
+  tst._memo={m:new Map()};
+  try{for(const imp of imps){const tt=totals.get(imp.id),total=tt.net;let a=null,t=null;
+    try{APR.chosen[sid]=[imp.id];TPR.chosen[sid]=[imp.id];a=aprCompute(sid);t=tprCompute(sid)}finally{APR.chosen[sid]=aSave;TPR.chosen[sid]=tSave}
+    const alcNet=a&&!a.empty?a.net:0,tobNet=t&&!t.empty?t.net:0;
+    reports.push({id:imp.id,from:imp.period_start,to:imp.period_end,days:alcDays(imp.period_start,imp.period_end),
+     alcNet,tobNet,fuel:tt.fuel,lotto:tt.lotto,otherNet:Math.max(0,total-alcNet-tobNet-tt.fuel-tt.lotto),total,
+     alcKeep:a&&!a.empty?a.gross-a.royalty:0,tobKeep:t&&!t.empty?t.gross-t.royalty:0,
+     noCost:(a&&!a.empty?a.uNet:0)+(t&&!t.empty?t.uNet:0)});
+    if(reports.length%10===0)await trdYield()}}
+  finally{delete tst._memo}
   TRD.data[sid]={reports};trdSaveTobacco(sid)}
  catch(e){TRD.err[sid]=e.message||String(e)}
- TRD.busy[sid]=false;trdDraw()}
-// Whole-till sales (every department) in one stored report; kept on this phone after the first time.
-// Fuel (RUL/PUL/MUL/LSD departments) and lottery (On-Line, Scratch) are kept apart from in-store sales.
-const TRD_FUEL=/^(RUL|PUL|MUL|LSD|SUL|ULSD|Diesel)\b/i,TRD_LOTTO=/^(On-?Line|Scratch|Lotto|Lottery|OLG)\b/i;
-async function trdReportTotal(imp){const ck='storeops_trd2_'+(imp.file_sha256||imp.id);
- try{const v=JSON.parse(localStorage.getItem(ck)||'null');if(v&&Number.isFinite(v.net))return v}catch(e){}
- const {data,error}=await client.storage.from('storeops-alcohol').download(String(imp.file_path).split('\n')[0]);if(error)throw new Error('Could not open a stored sales report: '+error.message);
- const r=AP().parseSalesAll(await alcPdfLines(await data.arrayBuffer()));const v={net:0,fuel:0,lotto:0};
- for(const i of r.items){const n=+i.net||0,dp=String(i.department||'').trim();v.net+=n;if(TRD_FUEL.test(dp))v.fuel+=n;else if(TRD_LOTTO.test(dp))v.lotto+=n}
- for(const k in v)v[k]=Math.round(v[k]*100)/100;
- try{localStorage.setItem(ck,JSON.stringify(v))}catch(e){}return v}
+ TRD.busy[sid]=false;TRD.prog[sid]=null;trdDraw()}
+const trdYield=()=>new Promise(r=>setTimeout(r,0));
+// Run fn over the list, n at a time.
+async function trdPool(list,n,fn){let i=0;await Promise.all(Array.from({length:Math.min(n,list.length)},async()=>{while(i<list.length)await fn(list[i++])}))}
+// One report, through the shared reader (one download for all three pages).
+async function trdReadReport(sid,imp){const r=await alcReadSalesReport(imp);
+ if(!APR.stores[sid].parsed[imp.id])APR.stores[sid].parsed[imp.id]=r.a;if(!TPR.stores[sid].parsed[imp.id])TPR.stores[sid].parsed[imp.id]=r.t;return r.v}
+// Redraw at most once per frame while reports come in.
+let trdDrawQ=false;function trdDrawSoon(){if(trdDrawQ)return;trdDrawQ=true;requestAnimationFrame(()=>{trdDrawQ=false;trdDraw()})}
 // Tobacco on hand at cost today (the Tobacco Stock page's figure), saved once a day per store.
 async function trdSaveTobacco(sid){if(profile?.role!=='owner'||!TPR.stores[sid]?.ready||!TPR.stores[sid].count)return;
  const today=dateISO(),k=sid+'|'+today;if(TRD.saved[k])return;TRD.saved[k]=true;
@@ -202,7 +204,7 @@ function trdDraw(){if(page!=='trends')return;const body=$('trdBody');if(!body)re
  const b30=trdBuckets('day',today).slice(-30),s30=(()=>{const keep=TRD.by;TRD.by='day';const r=trdSales(b30,sids),w=trdWages(b30,sids),inv=trdInvoices(b30,sids);TRD.by=keep;return {r,w,inv}})();
  const cov30=Math.round(trdSum(s30.r.cover)),sales30=trdSum(s30.r.alc)+trdSum(s30.r.tob)+trdSum(s30.r.lotto)+trdSum(s30.r.other),fuel30=trdSum(s30.r.fuel),keep30=trdSum(s30.r.alcK)+trdSum(s30.r.tobK),inv30=s30.inv.reduce((a,s)=>a+trdSum(s.vals),0),wage30=trdSum(s30.w.cost);
  const tile=(t,v,sub)=>`<div class="card stat" style="flex:1;min-width:150px;margin:0"><div class="smalltext">${t}</div><div style="font-size:1.6em;font-weight:700">${v}</div><div class="smalltext">${sub}</div></div>`;
- const busyTxt=salesBusy.length?'⏳ reading the sales reports…':'';
+ const busyTxt=salesBusy.length?(()=>{const p=salesBusy.map(x=>TRD.prog[x]).filter(Boolean),d=p.reduce((a,x)=>a+x.done,0),o=p.reduce((a,x)=>a+x.of,0);return o?`⏳ reading the sales reports… ${d} of ${o}`:'⏳ reading the sales reports…'})():'';
  body.innerHTML=`<div class="row" style="gap:12px;flex-wrap:wrap;margin-bottom:14px">
   ${tile('Stock at cost now',lastA==null&&lastT==null?'—':trdMoney((lastA||0)+(lastT||0)),`beer & wine ${trdMoney(lastA)} · tobacco ${trdMoney(lastT)}`)}
   ${tile('In-store sales, last 30 days',busyTxt&&!cov30?'⏳':trdMoney(sales30),busyTxt||`${fuel30?`+ ${trdMoney(fuel30)} fuel · `:''}${cov30<30?`reports cover ${cov30} of 30 days`:'before HST'}`)}
