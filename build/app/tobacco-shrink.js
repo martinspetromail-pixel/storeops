@@ -34,7 +34,8 @@ function tshPeriod(sid,a,b,weekly){const st=TPR.stores[sid],A=tstCounted(st,a),B
   lines.push({p,last:A.get(p.id),inn:got,sold,exp,counted:B.get(p.id),miss:exp-B.get(p.id)})}
  return {from:a.count_date,to:b.count_date,id:b.id,days,estDays,lines}}
 
-function tshCompute(sid){const list=TSH.counts[sid],st=TPR.stores[sid];if(!list||!st?.ready)return null;
+function tshCompute(sid){return swMemo(()=>tshComputeRaw(sid))}
+function tshComputeRaw(sid){const list=TSH.counts[sid],st=TPR.stores[sid];if(!list||!st?.ready)return null;
  const x=tstCompute(sid),weekly=new Map(),code=new Map();for(const r of x?.rows||[]){weekly.set(r.p.id,r.weekly);if(r.code)code.set(r.p.id,r.code)}
  const costs=tprCostMap(st),s=tshStart(list),periods=[];
  for(let i=s+1;i<list.length;i++)periods.push(tshPeriod(sid,list[i-1],list[i],weekly));

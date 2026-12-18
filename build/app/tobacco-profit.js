@@ -88,7 +88,8 @@ function tprCostMap(st){const out=new Map();
 // Canadian Classic, Next, John Player, Pall Mall, Player's, LD, Macdonald, Export…). Vapes and papers have no family.
 function tprFamily(p){if(p.kind&&p.kind!=='cigarettes')return null;const t=swTokens(p.name);if(!t.length)return null;
  return t[0]==='cc'&&t.includes('next')?'cc next':t[0]}
-function tprCompute(sid){const st=TPR.stores[sid];if(!st?.ready)return null;
+function tprCompute(sid){return swMemo(()=>tprComputeRaw(sid))}
+function tprComputeRaw(sid){const st=TPR.stores[sid];if(!st?.ready)return null;
  // v76: Trends works out one report at a time; st._memo keeps the costs, product matches and on-hand counts between them.
  const M=st._memo,match=M?(clean=>{const k=clean;if(!M.m.has(k))M.m.set(k,swMatch(clean,null,swSizeFrom(clean),st.products));return M.m.get(k)}):(clean=>swMatch(clean,null,swSizeFrom(clean),st.products));
  const chosen=TPR.chosen[sid].map(id=>st.imports.find(i=>i.id===id)).filter(Boolean).filter(i=>st.parsed[i.id]).sort((a,b)=>a.period_start.localeCompare(b.period_start));if(!chosen.length)return {empty:true};

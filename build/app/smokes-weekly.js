@@ -29,11 +29,20 @@ const SW_SYN=[[/\bcan\s*clas\s*\/\s*next\b/g,'cc next'],[/\bnextxtra\b/g,'next x
  [/\bmati\b/g,'matinee'],[/\bmarl\b/g,'marlboro'],[/\bparli\b/g,'parliament'],[/\bexp\b/g,'export'],[/\bstan\b/g,'standard'],[/\bsig\b/g,'signature'],
  [/\bsmth\b|\bsmoo\b|\bsm\b/g,'smooth'],[/\bmllw\b|\bmell\b/g,'mellow'],[/\borg\b/g,'original'],[/\bmedm\b/g,'medium'],[/\bsel\b/g,'select'],[/\bfl\b/g,'full'],[/\bbld\b|\bbl\b/g,'bold'],[/\brc\b/g,'rich'],[/\bk\b/g,'ks'],[/\br\b/g,'rg']];
 const SW_NOISE=new Set(['on','a','blend','gld','gold','blue','red','green','silver','gold','purple','orange','jti','rbh','itco','itl','cig','cigs','cigarettes','cigarette','ctn','carton','cartons','sngl','single','singles','pk','pack','packs','the','of','by','s']);
-function swTokens(t){let s=' '+String(t||'').toLowerCase().replace(/[’']/g,"'").replace(/(\d)([a-z])/g,'$1 $2')+' ';SW_SYN.forEach(([r,v])=>s=s.replace(r,' '+v+' '));
+// v77: the same names are read thousands of times on Tobacco Stock / Profit; each name's words are worked out once.
+const SW_TOK=new Map();
+function swTokens(t){const k=String(t||'');let v=SW_TOK.get(k);if(!v){if(SW_TOK.size>20000)SW_TOK.clear();v=swTokensRaw(k);SW_TOK.set(k,v)}return v.slice()}
+// v77: inside swMemo(fn) every swMatch answer is remembered until fn returns (nothing changes the product list meanwhile).
+let SW_MEMO=null;
+function swMemo(fn){if(SW_MEMO)return fn();SW_MEMO=new WeakMap();try{return fn()}finally{SW_MEMO=null}}
+function swTokensRaw(t){let s=' '+String(t||'').toLowerCase().replace(/[’']/g,"'").replace(/(\d)([a-z])/g,'$1 $2')+' ';SW_SYN.forEach(([r,v])=>s=s.replace(r,' '+v+' '));
  s=s.replace(/\b\d+\s*x\s*(20|25)\b/g,' ').replace(/[^a-z0-9 ]/g,' ');
  return s.split(/\s+/).filter(w=>w&&!SW_NOISE.has(w)&&!/^\d+$/.test(w))}
 const swKey=t=>swTokens(t).sort().join(' ');
-function swMatch(text,code,size,list){const L=list||SW.products;const key=swKey(text),c=String(code||'').trim().toLowerCase();
+function swMatch(text,code,size,list){const L=list||SW.products;
+ if(SW_MEMO){let m=SW_MEMO.get(L);if(!m)SW_MEMO.set(L,m=new Map());const k=text+'\u0001'+(code||'')+'\u0001'+(size||'');if(m.has(k))return m.get(k);const r=swMatchRaw(text,code,size,L);m.set(k,r);return r}
+ return swMatchRaw(text,code,size,L)}
+function swMatchRaw(text,code,size,L){const key=swKey(text),c=String(code||'').trim().toLowerCase();
  const ok=p=>!size||!p.size||p.size===size;
  let hit=(c&&L.find(p=>p.aliases.includes('#'+c)))||L.find(p=>ok(p)&&p.aliases.includes(key))||L.find(p=>ok(p)&&((c&&(p.sku||'').toLowerCase()===c)||swKey(p.name)===key));
  if(hit)return hit;

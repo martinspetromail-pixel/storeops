@@ -44,7 +44,8 @@ function tstRealSince(st,count,today){const sold=new Map(),days=new Set();if(!co
 function tstCounted(st,count){const m=new Map();
  for(const l of count?.counts||[]){if(!(l.cartons!=null||l.packs!=null))continue;const p=(l.pid&&st.products.find(x=>x.id===l.pid))||swMatch(l.name,l.sku,l.size,st.products);if(p)m.set(p.id,(m.get(p.id)||0)+(+l.cartons||0)*tprPC(p)+(+l.packs||0))}
  return m}
-function tstCompute(sid){const st=TPR.stores[sid];if(!st?.ready)return null;
+function tstCompute(sid){return swMemo(()=>tstComputeRaw(sid))}
+function tstComputeRaw(sid){const st=TPR.stores[sid];if(!st?.ready)return null;
  const c=tprCompute(sid),today=dateISO(),count=st.count,costs=tprCostMap(st);
  const weekly=new Map(),price=new Map(),kpp=new Map();
  // Sales come from every till line matched to a product, costed or not; profit per pack only where there's a cost.
@@ -111,7 +112,9 @@ function renderTobaccoStock(){
   <div id="tstBody"><div class="card">⏳ Opening the count, invoices and sales reports…</div></div>`;
  list.forEach(s=>{tprLoadStore(s.id);if(TST.storeId==='BOTH'||s.id===TST.storeId)tstLoadOrders(s.id)});tstPageDraw()}
 function tstPick(id){TST.storeId=id;renderTobaccoStock()}
-function tstPageDraw(){if(page!=='tobaccostock')return;const body=$('tstBody');if(!body)return;if(TST.storeId==='BOTH')return tstBothDraw(body);const sid=TST.storeId,st=TPR.stores[sid],name=aprStoreName(sid);
+// v77: many reports arrive one after another; draw once per frame, with one product-matching memo for the whole draw.
+let tstDrawQ=false;function tstPageDraw(){if(tstDrawQ)return;tstDrawQ=true;requestAnimationFrame(()=>{tstDrawQ=false;swMemo(tstPageDrawNow)})}
+function tstPageDrawNow(){if(page!=='tobaccostock')return;const body=$('tstBody');if(!body)return;if(TST.storeId==='BOTH')return tstBothDraw(body);const sid=TST.storeId,st=TPR.stores[sid],name=aprStoreName(sid);
  if(TPR.err[sid]){body.innerHTML=`<div class="card">Couldn't load: ${esc(TPR.err[sid])}</div>`;return}
  if(!st?.ready||!TST.orders[sid]){body.innerHTML='<div class="card">⏳ Opening the count, invoices and sales reports… (the first time takes a little while)</div>';return}
  const x=tstCompute(sid);
