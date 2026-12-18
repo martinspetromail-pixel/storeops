@@ -1,6 +1,24 @@
 # StoreOps — notes for Claude Code
 
-StoreOps is Martin's staff and operations PWA for his two Canadian Tire gas and convenience stores (Kincardine and Port Elgin). Netlify serves the front end (site `petrocan`) and Supabase is the backend (project `fldiqxjbjbikoahwbwox`). **Read `HANDOFF.md` first.** It covers the layout, store ids, migrations, edge functions, test suites and what was built up to v62. v66 went live 15 Dec 2026 ( v65 = Dec 14 work + Sales Mix auto import + tobacco/alcohol use the daily reports, migration v44zy; v66 = LCBO order also downloads the LCBO website upload file, same `sku,qty` template as Beer Store); v67 is live (15 Dec: Receive delivery number optional, lapsed login shows the sign-in screen, Sign out only signs out this device); v70 is live (16 Dec: v68 Price compare + v69 Fuel Shrink Log + v70 tobacco shrinkage by SKU; migrations v44zz_price_compare and v44zz_fuel_shrink applied, price-check function v1 and paperwork-read v4 deployed); v71 is live (16 Dec: Fuel Shrink Log fills the owner's yearly workbook from templates/fuel-shrink-template.xlsx, prints by workbook tab, owner imports past weeks from Excel; migration v44zz_fuel_shrink_source applied; station 1053 = Kincardine); v74 is live (17 Dec: v72 Fuel Shrink Log printout from the workbook layout + the owner moves shifts with no staff approval, migration v44zx_owner_move_shift applied; v73 is database-only, migration v44zz_tab_search_fuzzy NOT applied yet); v75 is live (18 Dec: Sales reports page month by month with Older/Newer, loads every report, fits a phone; Sales Mix collector fix 6 sends missing days newest first); the next version is **v76**. Before any deploy, check origin for other claude/* branches with newer live work and merge them first.
+StoreOps is Martin's staff and operations PWA for his two Canadian Tire gas and convenience stores (Kincardine and Port Elgin). Netlify serves the front end (site `petrocan`) and Supabase is the backend (project `fldiqxjbjbikoahwbwox`). **Read `HANDOFF.md` first.** It covers the layout, store ids, migrations, edge functions, test suites and what was built up to v62.
+
+## Versions and deploys (Martin asked for this 18 Dec 2026, after a deploy wiped other sessions' live work)
+
+**Current state:** live is **v75**. The next version is **v76**. Update these two numbers in the same commit as every deploy.
+
+- **`main` always matches what is live.** Nothing goes live that is not in `main`.
+- **Start every session from the latest `main`.** Before any work, run `git fetch origin` and merge `origin/main` into your branch.
+- **When Martin says "deploy"**, do these in order:
+  1. Run `git fetch origin`, then merge `origin/main` and every `origin/claude/*` branch that has commits you don't (`git rev-list --count HEAD..<branch>`). A branch may hold live work that never reached `main`.
+  2. Run the related test suites on the merged code.
+  3. Use the next version number from this file for the build (`sw.js` cache name and `?v=` in `index.html`), then deploy.
+  4. Update "Current state" above and add a line to the history below. Commit.
+  5. Push your branch, then push the same commit to `main` (`git push origin HEAD:main`). It must fast-forward; if it doesn't, merge `origin/main` and retry. Never force-push `main`. His "deploy" is the permission for this push to `main`.
+- **Never deploy from a branch that isn't up to date with `origin/main`.**
+- Migrations and edge functions still need his separate yes. Say in the history line which ones were applied.
+
+History: v66 went live 15 Dec 2026 ( v65 = Dec 14 work + Sales Mix auto import + tobacco/alcohol use the daily reports, migration v44zy; v66 = LCBO order also downloads the LCBO website upload file, same `sku,qty` template as Beer Store); v67 is live (15 Dec: Receive delivery number optional, lapsed login shows the sign-in screen, Sign out only signs out this device); v70 is live (16 Dec: v68 Price compare + v69 Fuel Shrink Log + v70 tobacco shrinkage by SKU; migrations v44zz_price_compare and v44zz_fuel_shrink applied, price-check function v1 and paperwork-read v4 deployed); v71 is live (16 Dec: Fuel Shrink Log fills the owner's yearly workbook from templates/fuel-shrink-template.xlsx, prints by workbook tab, owner imports past weeks from Excel; migration v44zz_fuel_shrink_source applied; station 1053 = Kincardine); v74 is live (17 Dec: v72 Fuel Shrink Log printout from the workbook layout + the owner moves shifts with no staff approval, migration v44zx_owner_move_shift applied; v73 is database-only; migration v44zz_tab_search_fuzzy was applied later on 17 Dec); v75 is live (18 Dec: Sales reports page month by month with Older/Newer, loads every report, fits a phone; Sales Mix collector fix 6 sends missing days newest first).
+- v75 went live 18 Dec: Sales reports page shows each month (Older/Newer), loads every report, fits a phone. Sales Mix collector fix 6 sends missing days newest first. Merged all branches up to v74. From here on, `main` = live.
 
 ## Martin's rules (always follow these)
 
