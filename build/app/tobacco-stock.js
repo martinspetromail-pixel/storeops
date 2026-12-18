@@ -287,7 +287,6 @@ function tstOrderDraw(){const o=TST.ord;if(!o)return;const name=aprStoreName(o.s
  const shown=tstOrderLines().sort((a,b)=>(b.sug>0)-(a.sug>0)||a.r.p.name.localeCompare(b.r.p.name));
  const uncounted=o.lines.filter(l=>l.r.now==null&&l.r.weekly>0).length,bad=tstOrderProblems();
  const total=shown.reduce((a,l)=>a+l.qty,0),cost=shown.reduce((a,l)=>a+(l.r.cost?l.qty*l.r.cost:0),0),noCost=shown.filter(l=>l.qty>0&&!l.r.cost).length;
- const rest=o.lines.map((l,i)=>({l,i})).filter(({i})=>!shown.some(s=>s.i===i)).sort((a,b)=>a.l.r.p.name.localeCompare(b.l.r.p.name));
  modal(`<h2>Core-Mark order · ${esc(name)}</h2>
  <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0"><b>Order enough for</b>${[1,2,3,4].map(w=>`<button class="btn small ${TST.weeks===w?'primary':''}" onclick="tstSetWeeks(${w})">${w} wk</button>`).join('')}
   <span class="smalltext" style="margin-left:auto">Cigarette UOM <input value="${esc(TST.cigUom)}" maxlength="4" style="width:56px;text-transform:uppercase" onchange="tstSetCigUom(this.value)"></span></div>
@@ -299,11 +298,32 @@ function tstOrderDraw(){const o=TST.ord;if(!o)return;const name=aprStoreName(o.s
   <td><input value="${esc(l.sku)}" inputmode="numeric" placeholder="SKU" style="width:78px${l.qty>0&&!l.sku?';border-color:var(--danger,#b91c1c)':''}" onchange="tstOrdSetId(${l.i},'sku',this.value)"></td>
   <td><input value="${esc(l.uom)}" maxlength="4" placeholder="UOM" style="width:50px;text-transform:uppercase${l.qty>0&&!l.uom?';border-color:var(--danger,#b91c1c)':''}" onchange="tstOrdSetId(${l.i},'uom',this.value)"></td></tr>`).join('')||'<tr><td colspan="7" class="smalltext">Nothing needs ordering for this many weeks.</td></tr>'}
  </tbody></table></div>
- ${rest.length?`<div class="row" style="gap:6px;margin-top:8px;align-items:center"><select id="tstAddSel" style="flex:1;min-width:0"><option value="">+ Add a Core-Mark product…</option>${rest.map(({l,i})=>`<option value="${i}">${esc(l.r.p.name+tstSz(l.r.p))}</option>`).join('')}</select><button class="btn small" onclick="tstOrdAdd($('tstAddSel').value)">Add</button></div>`:''}
+ 
  <div style="margin-top:8px"><b>${total} carton${total===1?'':'s'}</b>${cost?` · about ${aprMoney(cost)} before tax`:''}${noCost?` <span class="smalltext">(${noCost} with no cost)</span>`:''}</div>
  ${bad.length?`<div class="notice" style="margin-top:6px">${bad.length} line${bad.length>1?'s need':' needs'} a Core-Mark SKU or UOM before the import file can be made: ${bad.slice(0,4).map(l=>esc(l.r.p.name+tstSz(l.r.p))).join(', ')}${bad.length>4?'…':''}. The SKU is on the Core-Mark invoice or the product page in Customer First.</div>`:''}
  <div class="smalltext" style="margin-top:6px">In Core-Mark Customer First: Orders → Import Items → Choose File, pick the downloaded file, check the order there, then submit it yourself.</div>
- <div class="modal-actions"><button class="btn" onclick="closeModal()">Close</button><button class="btn" onclick="tstOrderCopy()" ${total?'':'disabled'}>Copy list</button><button class="btn primary" onclick="tstOrderExport()" ${total&&!bad.length?'':'disabled'}>⬇ Core-Mark import file</button></div>`)}
+ <div class="modal-actions"><button class="btn" onclick="tstOrdFind()">+ Add product</button><button class="btn" onclick="closeModal()">Close</button><button class="btn" onclick="tstOrderCopy()" ${total?'':'disabled'}>Copy list</button><button class="btn primary" onclick="tstOrderExport()" ${total&&!bad.length?'':'disabled'}>⬇ Core-Mark import file</button></div>`)}
+/* v78 + Add product: search as you type (name, size or SKU), see stock and sales, tap to add a carton — like the alcohol order. */
+function tstOrdFind(){if(!TST.ord)return;TST.ordHits=[];
+ modal(`<h2>Add to the Core-Mark order</h2>
+ <div class="field"><label>Search</label><input id="tofQ" placeholder="Name, size or SKU — e.g. belmont 25, du maurier" autocomplete="off" oninput="tstOrdFindSoon()"></div>
+ <div id="tofHits" style="max-height:52vh;overflow-y:auto"><div class="smalltext">Type at least 2 letters, or a SKU.</div></div>
+ <div class="modal-actions"><button class="btn" onclick="tstOrderDraw()">Back to the order</button></div>`);
+ setTimeout(()=>$('tofQ')?.focus(),50)}
+let _tofT=null;function tstOrdFindSoon(){clearTimeout(_tofT);_tofT=setTimeout(tstOrdFindRun,200)}
+function tstOrdSearch(q){const o=TST.ord,t=String(q||'').trim().toLowerCase();if(!t)return [];const digits=/^\d+$/.test(t);if(t.length<2&&!digits)return [];
+ const words=t.split(/\s+/).filter(Boolean);
+ const hay=l=>{const p=l.r.p;return [p.name,p.size?p.size+'s':'',p.size||'',l.sku,p.sku,p.cm_sku,l.r.code].filter(Boolean).join(' ').toLowerCase()};
+ return o.lines.map((l,i)=>({l,i})).filter(({l})=>{const h=hay(l);return words.every(w=>h.includes(w))})
+  .sort((a,b)=>(b.l.r.p.name.toLowerCase().startsWith(words[0])-a.l.r.p.name.toLowerCase().startsWith(words[0]))||(b.l.r.weekly-a.l.r.weekly)||a.l.r.p.name.localeCompare(b.l.r.p.name)).slice(0,40)}
+function tstOrdFindRun(){const box=$('tofHits');if(!box)return;const q=$('tofQ').value,hits=tstOrdSearch(q);TST.ordHits=hits;
+ const t=String(q).trim();if(!t||(t.length<2&&!/^\d+$/.test(t))){box.innerHTML='<div class="smalltext">Type at least 2 letters, or a SKU.</div>';return}
+ if(!hits.length){box.innerHTML=`<div class="smalltext">No Core-Mark product matches "${esc(q)}". Try fewer or shorter words.</div>`;return}
+ box.innerHTML=hits.map(({l},k)=>`<button type="button" class="task" style="width:100%;text-align:left;cursor:pointer;background:none" onclick="tstOrdFindPick(${k})"><div class="task-main"><b>${esc(l.r.p.name)}${tstSz(l.r.p)}</b>
+  <div class="task-meta">${l.sku?'SKU '+esc(l.sku)+' · ':''}${l.r.pc}/ctn · on hand ${esc(tstQty(l.r))} · sells ${l.r.weekly?tstR1(l.r.weekly):0} packs/wk${l.qty>0?` · <b>on this order: ${l.qty} ctn</b>`:''}</div></div><span class="btn small primary" style="pointer-events:none">+1 ctn</span></button>`).join('')
+  +(hits.length>=40?'<div class="smalltext">Showing the first 40 — add a word to narrow it down.</div>':'')}
+function tstOrdFindPick(k){const h=(TST.ordHits||[])[k];if(!h)return;const l=TST.ord.lines[h.i];l.qty=(l.qty||0)+1;TST.ord.added.add(h.i);
+ toast(`Added 1 carton of ${l.r.p.name} (${l.qty} on the order)`);tstOrdFindRun()}
 function tstOrderRows(){return tstOrderLines().filter(l=>l.qty>0).sort((a,b)=>a.r.p.name.localeCompare(b.r.p.name))}
 async function tstOrderCopy(){const o=TST.ord,rows=tstOrderRows();const txt=`Core-Mark order · ${aprStoreName(o.sid)} · ${pwDateLabel(dateISO())}\n`+rows.map(l=>`${l.qty} ${l.uom||'ctn'}  ${l.r.p.name}${tstSz(l.r.p)}${l.sku?'  (SKU '+l.sku+')':''}`).join('\n')+`\nTotal: ${rows.reduce((a,l)=>a+l.qty,0)} cartons`;
  try{await navigator.clipboard.writeText(txt);toast('Copied')}catch(e){toast('Copy did not work on this device: use the import file')}}
@@ -331,4 +351,4 @@ if(!ownerNav.some(n=>n[0]==='tobaccostock')){const i=ownerNav.findIndex(n=>n[0]=
 {const _tstDraw=tprDraw;tprDraw=function(forSid){if(page==='tobaccostock'){if(TST.storeId==='BOTH'){tstPageDraw();return}if(!forSid||forSid===TST.storeId){if(TPR.stores[TST.storeId]?.ready&&TST.orders[TST.storeId])tstAutoReceive(TST.storeId).then(tstPageDraw);else tstPageDraw()}return}
  _tstDraw.apply(this,arguments);if(page!=='tobaccoprofit'||$('tstLink'))return;const body=$('tprBody');if(!body)return;
  const d=document.createElement('div');d.id='tstLink';d.className='notice';d.style.marginBottom='12px';d.innerHTML=`📦 Stock on hand, what's out, and the Core-Mark order are on the <a href="#" onclick="go('tobaccostock');return false">Tobacco Stock</a> page.`;body.prepend(d)}}
-Object.assign(window,{tstKeepModal,tstKeepSave,tstRaiseKeep,tstBothDraw,TST,tstCompute,renderTobaccoStock,tstPick,tstPageDraw,tstSetFilter,tstToggle,tstOrderOpen,tstSetWeeks,tstOrdSet,tstOrdAdd,tstOrdSetId,tstSetCigUom,tstOrderDraw,tstOrderCopy,tstOrderExport,tstOrderFileAgain,tstOrderStatus,tstCmFile,tstLoadOrders,tprDraw});
+Object.assign(window,{tstKeepModal,tstKeepSave,tstRaiseKeep,tstBothDraw,TST,tstCompute,renderTobaccoStock,tstPick,tstPageDraw,tstSetFilter,tstToggle,tstOrderOpen,tstSetWeeks,tstOrdSet,tstOrdAdd,tstOrdFind,tstOrdFindSoon,tstOrdFindPick,tstOrdSetId,tstSetCigUom,tstOrderDraw,tstOrderCopy,tstOrderExport,tstOrderFileAgain,tstOrderStatus,tstCmFile,tstLoadOrders,tprDraw});
