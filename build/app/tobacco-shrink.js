@@ -25,6 +25,8 @@ function tshPeriod(sid,a,b,weekly){const st=TPR.stores[sid],A=tstCounted(st,a),B
  const inn=new Map();
  for(const it of TPR.inv?.items||[]){const inv=it.inv;if(!inv||inv.store_id!==sid||!(inv.invoice_date>=a.count_date&&inv.invoice_date<b.count_date))continue;
   const text=it.description||'',p=swMatch(text,it.product_code,swSizeFrom(text)||swSizeFrom(it.pack_size||''),st.products);if(p)inn.set(p.id,(inn.get(p.id)||0)+tstLinePacks(it,p))}
+ // v78: tobacco moved between the stores in the same days (in adds, out takes away).
+ tstMovesNet(sid,a.count_date,b.count_date,inn);
  const days=Math.max(0,tstDaysBetween(a.count_date,b.count_date)),real=tstRealSince(st,a,b.count_date),estDays=Math.max(0,days-real.days.size);
  const lines=[];
  for(const p of st.products){if(!A.has(p.id)||!B.has(p.id))continue;
@@ -73,7 +75,7 @@ function tshHtml(sid){
  const lastT=L?`<div style="margin-top:10px"><b>Last count: ${pwDateLabel(L.to)}</b> <span class="smalltext">(against ${pwDateLabel(L.from)}, ${L.lines.length} products counted both times)</span></div>
   <div class="smalltext">${sumLine(L)}</div>
   ${L.estDays?`<div class="notice" style="margin-top:6px">⚠ ${L.estDays} of the ${L.days} day${L.days>1?'s':''} had no daily sales report, so those days' sales are guessed from each product's weekly rate. Missing numbers can be off until the reports are in.</div>`:''}
-  ${L.short.length?`<div style="overflow-x:auto"><table class="table sw-t" id="tshLast"><thead><tr><th>Product</th><th>Last count</th><th>+ In</th><th>− Sold</th><th>Should have</th><th>Counted</th><th>Missing</th><th>At cost</th></tr></thead><tbody>
+  ${L.short.length?`<div style="overflow-x:auto"><table class="table sw-t" id="tshLast"><thead><tr><th>Product</th><th>Last count</th><th>+ In / moved</th><th>− Sold</th><th>Should have</th><th>Counted</th><th>Missing</th><th>At cost</th></tr></thead><tbody>
    ${cut('last',L.short).map(r=>`<tr class="sw-off"><td>${esc(r.p.name)}${tstSz(r.p)}<div class="task-meta">${skuOf(r)}</div></td><td>${tshR(r.last)}</td><td>${tshR(r.inn)||''}</td><td>${tshR(r.sold)||''}</td><td>${tshR(r.exp)}</td><td>${tshR(r.counted)}</td><td><b>${tshR(r.miss)}</b></td><td>${ppk(r)}</td></tr>`).join('')}</tbody></table></div>${more('last',L.short)}`
    :'<div class="pw-check"><span class="pw-ico">✅</span><div><b>Nothing missing at the last count</b></div></div>'}`:'';
  const R=z.run;
@@ -88,5 +90,5 @@ function tshHtml(sid){
    <div class="smalltext">Often a product rung up under another brand, or a delivery not on an invoice yet.</div></details>`:''}`
   :'<div class="smalltext">Starts adding up from the next tobacco count.</div>'}</div>`;
  return `<div class="card" style="margin-top:14px" id="tshCard">${head}
-  <div class="smalltext">Last count + Core-Mark and Imperial invoices − sales (daily sales reports) = what should be on the shelf. Missing = should have − counted, in packs.</div>
+  <div class="smalltext">Last count + Core-Mark and Imperial invoices ± moves between stores − sales (daily sales reports) = what should be on the shelf. Missing = should have − counted, in packs.</div>
   ${lastT}${runT}</div>`}

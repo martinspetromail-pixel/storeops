@@ -6,7 +6,7 @@
    On hand now = latest submitted weekly tobacco count + Core-Mark / Imperial invoices dated on or after the count day − sales since
    (the real packs sold on days with a sales report, e.g. the daily ones from the work PC; sells a week × the other days).
    Sells a week = the sales reports ticked on Tobacco Profit. */
-const TST={storeId:null,filter:'all',open:{},ord:null,orders:{},ordBusy:{},
+const TST={storeId:null,filter:'all',open:{},ord:null,orders:{},ordBusy:{},moves:null,mv:null,
  weeks:(()=>{try{return +localStorage.getItem('storeops_tob_order_weeks')||2}catch(e){return 2}})(),
  cigUom:(()=>{try{return localStorage.getItem('storeops_cm_uom_cig')||'CT'}catch(e){return 'CT'}})()};
 const tstSup={coremark:'Core-Mark',imperial:'Imperial'};
@@ -58,14 +58,16 @@ function tstComputeRaw(sid){const st=TPR.stores[sid];if(!st?.ready)return null;
   const p=swMatch(text,it.product_code,size,st.products);if(!p)continue;
   if(/core[\s-]*mark/i.test(inv.supplier||'')&&it.product_code){const was=code.get(p.id);if(!was||was.date<inv.invoice_date)code.set(p.id,{code:String(it.product_code).trim(),date:inv.invoice_date})}
   if(count&&inv.store_id===sid&&inv.invoice_date>=count.count_date&&inv.invoice_date<=today)inn.set(p.id,(inn.get(p.id)||0)+tstLinePacks(it,p))}
+ // v78: moved from / to the other store on or after the count day.
+ const mv=count?tstMovesNet(sid,count.count_date,aprAddDays(today,1),new Map()):new Map();
  const onOrd=new Map();for(const o of TST.orders[sid]||[])if(o.status==='exported')for(const l of o.lines||[])if(l.pid)onOrd.set(l.pid,(onOrd.get(l.pid)||0)+(+l.packs||0));
  const days=count?Math.max(0,tstDaysBetween(count.count_date,today)):0;
  // v64: days since the count that have a sales report (daily from the work PC, or any report inside those days) use the real
  // packs sold; only the other days are estimated at the weekly rate.
  const real=tstRealSince(st,count,today),estDays=Math.max(0,days-real.days.size);
- const rows=st.products.filter(p=>p.active!==false).map(p=>{const pc=tprPC(p),w=weekly.get(p.id)||0,cnt=counted.has(p.id)?counted.get(p.id):null,got=inn.get(p.id)||0;
-  const now=cnt==null?null:Math.max(0,cnt+got-(real.sold.get(p.id)||0)-w*estDays/7),cc=costs.get(p.id)?.carton,wl=now==null?null:w>0?now/w:null;
-  return {p,pc,weekly:w,counted:cnt,delivered:got,now,weeksLeft:wl,runOut:wl==null?null:aprAddDays(today,Math.floor(wl*7)),value:now!=null&&cc?now*cc/pc:null,cost:cc??null,
+ const rows=st.products.filter(p=>p.active!==false).map(p=>{const pc=tprPC(p),w=weekly.get(p.id)||0,cnt=counted.has(p.id)?counted.get(p.id):null,got=inn.get(p.id)||0,moved=mv.get(p.id)||0;
+  const now=cnt==null?null:Math.max(0,cnt+got+moved-(real.sold.get(p.id)||0)-w*estDays/7),cc=costs.get(p.id)?.carton,wl=now==null?null:w>0?now/w:null;
+  return {p,pc,weekly:w,counted:cnt,delivered:got,moved,now,weeksLeft:wl,runOut:wl==null?null:aprAddDays(today,Math.floor(wl*7)),value:now!=null&&cc?now*cc/pc:null,cost:cc??null,
    code:code.get(p.id)?.code||null,onOrder:onOrd.get(p.id)||0,price:price.get(p.id)??null,keepPP:kpp.get(p.id)??null,keep:tstKeep(p),sid}});
  const cnt1=rows.filter(r=>r.now!=null),out=cnt1.filter(r=>r.weekly>0&&r.now<=0),slow=cnt1.filter(r=>r.now>0&&(r.weekly===0||r.weeksLeft>8));
  return {c,count,days,realDays:real.days.size,today,rows,costs,out,slow,
@@ -76,7 +78,7 @@ function tstComputeRaw(sid){const st=TPR.stores[sid];if(!st?.ready)return null;
   lostProfit:out.filter(r=>r.onOrder<=0).reduce((a,r)=>a+(r.keepPP!=null?r.weekly*r.keepPP:0),0),
   slowValue:slow.reduce((a,r)=>a+(r.value||0),0),
   onOrderCtn:rows.reduce((a,r)=>a+r.onOrder/r.pc,0),
-  delivered:[...inn.values()].reduce((a,v)=>a+v,0)}}
+  delivered:[...inn.values()].reduce((a,v)=>a+v,0),moved:[...mv.values()].reduce((a,v)=>a+v,0),movedAny:mv.size>0}}
 
 // 📌 Keep on hand: the product's Ideal (cartons, may be part cartons) — the same number the ExtraHub / Imperial order uses.
 function tstKeep(p){return p.ideal_cartons!=null&&p.ideal_cartons!==''&&+p.ideal_cartons>0?+p.ideal_cartons:null}
@@ -128,8 +130,8 @@ function tstPageDrawNow(){if(page!=='tobaccostock')return;const body=$('tstBody'
  const outs=x.out.slice().sort(tstLossSort);
  const slow=x.slow.slice().sort((a,b)=>(b.value||0)-(a.value||0));
  body.innerHTML=`<div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-   <div class="smalltext">${esc(name)} · counted ${pwDateLabel(x.count.count_date)}${x.days?` (${x.days} day${x.days>1?'s':''} ago)`:' (today)'}${x.delivered?` · + ${Math.round(x.delivered)} packs delivered since`:''}${x.days?(x.realDays>=x.days?` · − sales since, from the daily sales reports`:x.realDays?` · − sales since: ${x.realDays} of ${x.days} day${x.days>1?'s':''} from the daily sales reports, the rest at each product's weekly rate`:!noSales?' · − sales since, at each product\'s weekly rate':''):''}</div>
-   <button class="btn primary" onclick="tstOrderOpen('${sid}')">🛒 Build Core-Mark order</button></div>
+   <div class="smalltext">${esc(name)} · counted ${pwDateLabel(x.count.count_date)}${x.days?` (${x.days} day${x.days>1?'s':''} ago)`:' (today)'}${x.delivered?` · + ${Math.round(x.delivered)} packs delivered since`:''}${x.movedAny?` · ⇄ ${x.moved>=0?'+':'−'} ${Math.abs(Math.round(x.moved))} packs moved ${x.moved>=0?'in from':'out to'} the other store`:''}${x.days?(x.realDays>=x.days?` · − sales since, from the daily sales reports`:x.realDays?` · − sales since: ${x.realDays} of ${x.days} day${x.days>1?'s':''} from the daily sales reports, the rest at each product's weekly rate`:!noSales?' · − sales since, at each product\'s weekly rate':''):''}</div>
+   <div class="row" style="gap:6px">${tprStoreList().length>1?`<button class="btn" onclick="tstMoveOpen('${sid}')">⇄ Move to other store</button>`:''}<button class="btn primary" onclick="tstOrderOpen('${sid}')">🛒 Build Core-Mark order</button></div></div>
   ${noSales?`<div class="notice" style="margin-bottom:10px">No sales reports ticked for ${esc(name)}, so weekly sales, weeks left and the order can't be worked out. Tick reports on Tobacco Profit (Sales reports used), or import a Bulloch Sales Mix report on the Alcohol page.</div>`:''}
   <div class="row" style="gap:10px;flex-wrap:wrap">
    ${chip('Stock value at cost',aprMoney(x.value),x.noValue?`${x.noValue} with no cost not included`:'on hand now')}
@@ -143,15 +145,16 @@ function tstPageDrawNow(){if(page!=='tobaccostock')return;const body=$('tstBody'
   <div class="card" style="margin-top:14px"><div class="section-title">All products</div>
    <div class="toolbar" style="gap:6px;flex-wrap:wrap">${btn('all','All')}${btn('coremark','Core-Mark')}${btn('imperial','Imperial')}${btn('low','Under 2 weeks')}${btn('over','Slow / overstocked')}${x.onOrderCtn?btn('onorder','On order'):''}</div>
    <div style="overflow-x:auto"><table class="table sw-t"><thead><tr><th>Product</th><th>On hand now</th><th>Sells /wk</th><th>Weeks left</th><th>Runs out</th><th>On order</th><th>Value</th><th>📌 Keep</th></tr></thead><tbody>
-   ${(TST.open.all?list:list.slice(0,20)).map(r=>`<tr><td>${esc(r.p.name)}${tstSz(r.p)}<div class="task-meta">${esc(tstSup[r.p.supplier]||r.p.supplier||'')}${r.delivered?` · +${Math.round(r.delivered)} delivered`:''}</div></td>
+   ${(TST.open.all?list:list.slice(0,20)).map(r=>`<tr><td>${esc(r.p.name)}${tstSz(r.p)}<div class="task-meta">${esc(tstSup[r.p.supplier]||r.p.supplier||'')}${r.delivered?` · +${Math.round(r.delivered)} delivered`:''}${r.moved?` · ⇄ ${r.moved>0?'+':'−'}${Math.abs(Math.round(r.moved))} moved`:''}</div></td>
     <td>${tstQty(r)}</td><td>${r.weekly?tstR1(r.weekly):'—'}</td><td>${tstLeft(r)}</td><td>${r.runOut&&r.weekly&&r.now>0?pwDateLabel(r.runOut):'—'}</td><td>${r.onOrder?tstQty(r,r.onOrder):'—'}</td><td>${r.value!=null?aprMoney(r.value):'—'}</td>
-    <td><button class="btn small" title="Keep on hand" onclick="tstKeepModal('${sid}','${r.p.id}')">${r.keep!=null?'📌 '+esc(tstKeepText(r)):'📌'}</button></td></tr>`).join('')||'<tr><td colspan="8" class="smalltext">Nothing here.</td></tr>'}
+    <td style="white-space:nowrap"><button class="btn small" title="Keep on hand" onclick="tstKeepModal('${sid}','${r.p.id}')">${r.keep!=null?'📌 '+esc(tstKeepText(r)):'📌'}</button>${tprStoreList().length>1?` <button class="btn small" title="Move to the other store" onclick="tstMoveOpen('${sid}','${r.p.id}')">⇄</button>`:''}</td></tr>`).join('')||'<tr><td colspan="8" class="smalltext">Nothing here.</td></tr>'}
    </tbody></table></div>${tstMore('all',list.length,20)}
-   <div class="smalltext" style="margin-top:6px">Sells /wk in packs. A new weekly count resets on hand to what was counted. 📌 Keep on hand: the Core-Mark order fills up to it instead of weeks of sales.</div></div>
+   <div class="smalltext" style="margin-top:6px">Sells /wk in packs. A new weekly count resets on hand to what was counted. 📌 Keep on hand: the Core-Mark order fills up to it instead of weeks of sales. ⇄ moves packs to the other store.</div></div>
   ${slow.length&&x.slowValue>0?`<div class="card" style="margin-top:14px"><div class="section-title">💤 Money sitting on the shelf: ${aprMoney(x.slowValue)}</div><div class="smalltext">Over 8 weeks of stock, or not selling at all in the sales reports. Order less of these, or move them to the other store.</div>
    <table class="table sw-t"><thead><tr><th>Product</th><th>On hand</th><th>Sells /wk</th><th>Weeks of stock</th><th>Value</th></tr></thead><tbody>
    ${(TST.open.slow?slow:slow.slice(0,10)).map(r=>`<tr><td>${esc(r.p.name)}${tstSz(r.p)}<div class="task-meta">${esc(tstSup[r.p.supplier]||r.p.supplier||'')}</div></td><td>${tstQty(r)}</td><td>${r.weekly?tstR1(r.weekly):'none'}</td><td>${r.weekly?Math.round(r.weeksLeft)+' wk':'—'}</td><td>${r.value!=null?aprMoney(r.value):'—'}</td></tr>`).join('')}</tbody></table>${tstMore('slow',slow.length,10)}</div>`:''}
   ${tshHtml(sid)}
+  ${tstMovesHtml(sid)}
   ${tstHistoryHtml(sid)}
   <div class="smalltext" style="margin-top:10px">Sales lost a week = weekly packs × the average price per pack in the sales reports. Imperial products are ordered on ExtraHub from the weekly count (Daily Paperwork); Core-Mark is ordered here.</div>`}
 const tstLossSort=(a,b)=>((b.keepPP??0)*b.weekly-(a.keepPP??0)*a.weekly)||((b.price||0)*b.weekly-(a.price||0)*a.weekly);
@@ -201,6 +204,60 @@ function tstHistoryHtml(sid,both){const os=TST.orders[sid]||[];if(!os.length)ret
   <table class="table"><thead><tr><th>Made</th><th>Cartons</th><th>Est. cost</th><th>Status</th><th></th></tr></thead><tbody>
   ${(TST.open.hist?os:os.slice(0,8)).map(o=>`<tr><td>${new Date(o.created_at).toLocaleString('en-CA',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}<div class="task-meta">${(o.lines||[]).length} line${(o.lines||[]).length===1?'':'s'}${o.weeks?` · ${o.weeks} wk`:''}</div></td><td>${o.cartons}</td><td>${o.est_cost?aprMoney(+o.est_cost):'—'}</td><td>${lab[o.status]||esc(o.status)}</td>
    <td style="white-space:nowrap"><button class="btn small" onclick="tstOrderFileAgain('${o.id}','${sid}')">⬇ File</button>${o.status==='exported'?` <button class="btn small" onclick="tstOrderStatus('${o.id}','received','${sid}')">Received</button> <button class="btn small" onclick="tstOrderStatus('${o.id}','cancelled','${sid}')">Not placed</button>`:''}</td></tr>`).join('')}</tbody></table>${tstMore('hist',os.length,8)}</div>`}
+
+/* ---------- v78: moving tobacco between the stores (smoke_transfers, owner only) ---------- */
+// Every move, loaded once with the store data (Tobacco Profit loads it); a missing table just means no moves.
+async function tstLoadMoves(force){if(TST.moves&&!force)return;if(TST._mvP)return TST._mvP;
+ TST._mvP=(async()=>{try{const {data,error}=await client.from('smoke_transfers').select('*').order('move_date',{ascending:false}).order('created_at',{ascending:false}).limit(2000);if(error)throw error;TST.moves=data||[]}
+  catch(e){console.warn('tobacco moves',e);TST.moves=TST.moves||[]}})();
+ try{await TST._mvP}finally{TST._mvP=null}}
+// The product a move is for at one store: the one picked when it was saved, else the same name / SKU / size.
+function tstMoveProd(m,sid,st){const pid=m.from_store===sid?m.from_product:m.to_product;return (pid&&st.products.find(p=>p.id===pid))||swMatch(m.product_name,m.sku,m.size,st.products)}
+// Adds into map the packs moved at this store dated from `from` up to the day before `to`: + received, − sent.
+function tstMovesNet(sid,from,to,map){const st=TPR.stores[sid];if(!st)return map;
+ for(const m of TST.moves||[]){if(m.from_store!==sid&&m.to_store!==sid)continue;if(m.move_date<from||(to&&m.move_date>=to))continue;
+  const p=tstMoveProd(m,sid,st);if(!p)continue;map.set(p.id,(map.get(p.id)||0)+(m.to_store===sid?1:-1)*(+m.packs||0))}
+ return map}
+function tstMoveOpen(sid,pid){const st=TPR.stores[sid];if(!st?.ready)return toast('Still loading…');
+ const others=tprStoreList().filter(s=>s.id!==sid);if(!others.length)return toast('There is only one store');others.forEach(s=>tprLoadStore(s.id));
+ const x=tstCompute(sid),rows=(x?.rows||[]).slice().sort((a,b)=>a.p.name.localeCompare(b.p.name)||(a.p.size||0)-(b.p.size||0));if(!rows.length)return toast('No tobacco products for this store');
+ TST.mv={sid,rows};
+ modal(`<h2>⇄ Move tobacco to the other store</h2><div class="smalltext">From <b>${esc(aprStoreName(sid))}</b>. The packs come off this store's stock and are added to the other store's (from its last weekly count on).</div>
+  <div class="field" style="margin-top:10px"><label>Product</label><select id="tmvP" onchange="tstMoveHint()">${rows.map(r=>`<option value="${r.p.id}" ${r.p.id===pid?'selected':''}>${esc(r.p.name+tstSz(r.p))}</option>`).join('')}</select></div>
+  <div class="row" style="gap:8px"><div class="field" id="tmvCW" style="flex:1"><label>Cartons</label><input id="tmvC" type="number" min="0" step="1" inputmode="numeric" placeholder="0" oninput="tstMoveHint()"></div>
+   <div class="field" style="flex:1"><label id="tmvKL">Packs</label><input id="tmvK" type="number" min="0" step="1" inputmode="numeric" placeholder="0" oninput="tstMoveHint()"></div></div>
+  <div class="field"><label>Send to</label><select id="tmvTo">${others.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></div>
+  <div class="field"><label>Day moved</label><input id="tmvD" type="date" value="${dateISO()}" max="${dateISO()}"></div>
+  <div class="field"><label>Note (optional)</label><input id="tmvN" placeholder="e.g. Port Elgin ran out"></div>
+  <div id="tmvHint" class="smalltext"></div>
+  <div class="modal-actions"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" id="tmvSave" onclick="tstMoveSave()">⇄ Move</button></div>`);tstMoveHint()}
+function tstMovePacks(r){const c=$('tmvC')?.value.trim()||'',k=$('tmvK')?.value.trim()||'',nc=c===''?0:Number(c),nk=k===''?0:Number(k);
+ if(!Number.isInteger(nc)||!Number.isInteger(nk)||nc<0||nk<0)return null;return (r.pc>1?nc*r.pc:0)+nk}
+function tstMoveHint(){const o=TST.mv,el=$('tmvHint');if(!o||!el)return;const r=o.rows.find(r=>r.p.id===$('tmvP').value);if(!r)return;
+ $('tmvCW').style.display=r.pc>1?'':'none';$('tmvKL').textContent=r.pc>1?`Packs (${r.pc} a carton)`:'Units';
+ const n=tstMovePacks(r);
+ el.innerHTML=r.now==null?'On hand here: not counted yet.':`On hand here now: <b>${esc(tstQty(r))}</b>${n>0?` → after the move: ${n>r.now?'<span style="color:var(--danger,#b91c1c)">more than on hand</span>':esc(tstQty(r,r.now-n))}`:''}`}
+async function tstMoveSave(){const o=TST.mv;if(!o)return;const r=o.rows.find(r=>r.p.id===$('tmvP').value);if(!r)return;
+ const packs=tstMovePacks(r);if(packs==null)return toast('Whole cartons and packs only');if(!(packs>0))return toast('Enter how many to move');
+ const to=$('tmvTo').value,d=$('tmvD').value||dateISO();if(d>dateISO())return toast("The day can't be in the future");
+ const tst=TPR.stores[to],tp=tst?.ready?swMatch(r.p.name,r.p.sku||r.p.cm_sku,r.p.size,tst.products):null;
+ const b=$('tmvSave');if(b)b.disabled=true;
+ const {data,error}=await client.from('smoke_transfers').insert({from_store:o.sid,to_store:to,move_date:d,from_product:r.p.id,to_product:tp?.id||null,product_name:r.p.name,size:r.p.size??null,
+  sku:r.p.sku||r.p.cm_sku||null,packs,note:$('tmvN').value.trim()||null}).select('*').single();
+ if(error){if(b)b.disabled=false;return toast(error.message)}
+ TST.moves=[data,...(TST.moves||[])];TST.mv=null;closeModal();
+ toast(`Moved ${tstQty(r,packs)} of ${r.p.name} to ${aprStoreName(to)}${tst?.ready&&!tp?" — it isn't on that store's product list, so it won't show there":''}`);tstPageDraw()}
+async function tstMoveUndo(id){const m=(TST.moves||[]).find(m=>m.id===id);if(!m)return;
+ if(!confirm(`Undo this move of ${m.product_name}? It goes back to ${aprStoreName(m.from_store)}'s stock.`))return;
+ const {error}=await client.from('smoke_transfers').delete().eq('id',id);if(error)return toast(error.message);
+ TST.moves=TST.moves.filter(x=>x.id!==id);toast('Move undone');tstPageDraw()}
+function tstMovesHtml(sid){const ms=(TST.moves||[]).filter(m=>m.from_store===sid||m.to_store===sid);if(!ms.length)return '';const st=TPR.stores[sid];
+ const qty=m=>{const p=st&&tstMoveProd(m,sid,st);return p?tstQty({pc:tprPC(p)},+m.packs):`${+m.packs} packs`};
+ return `<div class="card" style="margin-top:14px"><div class="section-title">⇄ Moved between stores</div><div class="smalltext">Moves dated on or after a store's last weekly count change its on hand above. Older moves are already in the counts.</div>
+  <table class="table"><thead><tr><th>Day</th><th>Product</th><th>Qty</th><th>From → To</th><th></th></tr></thead><tbody>
+  ${(TST.open.moves?ms:ms.slice(0,8)).map(m=>`<tr><td>${pwDateLabel(m.move_date)}</td><td>${esc(m.product_name)}${m.size&&!/\dx(20|25)\b/.test(m.product_name)?' '+m.size+'s':''}${m.note?`<div class="task-meta">${esc(m.note)}</div>`:''}</td>
+   <td>${m.to_store===sid?'+':'−'}${esc(qty(m))}</td><td class="smalltext">${esc(aprStoreName(m.from_store))} → ${esc(aprStoreName(m.to_store))}</td>
+   <td><button class="btn small" title="Undo this move" onclick="tstMoveUndo('${m.id}')">Undo</button></td></tr>`).join('')}</tbody></table>${tstMore('moves',ms.length,8)}</div>`}
 
 /* ---------- Core-Mark order ---------- */
 function tstUomFor(p){return (p.cm_uom||'').trim()||((p.kind||'cigarettes')==='cigarettes'?TST.cigUom:'')}

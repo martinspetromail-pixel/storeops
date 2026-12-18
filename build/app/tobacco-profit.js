@@ -42,7 +42,7 @@ async function tprLoadStore(sid){
    alcRowsAll('smoke_products',q=>q.eq('store_id',sid).order('sort')),
    alcRowsAll('alcohol_imports',q=>q.eq('store_id',sid).eq('kind','sales_mix').order('period_end',{ascending:false})),
    client.from('smoke_weekly').select('count_date,counts,status').eq('store_id',sid).neq('status','draft').order('count_date',{ascending:false}).limit(1).then(r=>{if(r.error)throw r.error;return r.data||[]})]);
-  await Promise.all([tprLoadInvoices(),tprLoadPrograms()]);
+  await Promise.all([tprLoadInvoices(),tprLoadPrograms(),typeof tstLoadMoves==='function'?tstLoadMoves():null]);
   const all=imports.concat(await tprDailyReports(sid,imports));
   TPR.stores[sid]={products:products.map(p=>({...p,aliases:p.aliases||[]})),imports:all,count:counts[0]||null,parsed:{},ready:true};
   if(!TPR.chosen[sid])TPR.chosen[sid]=aprDefaultChoice(all);
