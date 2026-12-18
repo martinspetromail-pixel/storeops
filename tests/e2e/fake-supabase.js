@@ -185,6 +185,9 @@ http.createServer(async(req,res)=>{
    if(body.step==='smoke_count'||body.step==='smoke_sales'){let F={};try{F=JSON.parse(fs.readFileSync('/tmp/sw_fake.json','utf8'))}catch(e){}
     if(body.step==='smoke_count'){if(!(body.week>=1&&body.week<=5))return send(res,400,{error:'Pick which week column was used (1 to 5).'});const list=F.smoke_count||[];const n=F._n||0;F._n=n+1;fs.writeFileSync('/tmp/sw_fake.json',JSON.stringify(F));return send(res,200,{step:body.step,read:list[n%Math.max(1,list.length)]||{items:[],unclear:[]}})}
     const sl=F.smoke_sales||[];const k=F._s||0;F._s=k+1;fs.writeFileSync('/tmp/sw_fake.json',JSON.stringify(F));return send(res,200,{step:body.step,read:sl[k%Math.max(1,sl.length)]||{screen:'other',shifts:[],lines:[],last_code:null,totals:[],unclear:[]}})}
+   // Fuel shrink log (run_fuelshrink.py writes /tmp/fs_fake.json; default: two days of week 45 at station 1053).
+   if(body.step==='shrink'){let F=null;try{F=JSON.parse(fs.readFileSync('/tmp/fs_fake.json','utf8'))}catch(e){}
+    R.shrink=F||{station:'1053',days:[{date:'2026-11-02',rul_delivery:0,rul_sales:20849,rul_shrink:-139,pul_delivery:0,pul_sales:1610,pul_shrink:-9,dsl_delivery:0,dsl_sales:2054,dsl_shrink:-17}],unclear:[]}}
    if(!R[body.step])return send(res,400,{error:'Unknown paperwork step'});
    return send(res,200,{step:body.step,read:R[body.step]});
   }

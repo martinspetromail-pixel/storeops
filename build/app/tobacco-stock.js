@@ -40,14 +40,17 @@ function tstRealSince(st,count,today){const sold=new Map(),days=new Set();if(!co
  for(const imp of list){const ds=[];for(let d=imp.period_start;d<=imp.period_end;d=aprAddDays(d,1))ds.push(d);if(ds.some(d=>days.has(d)))continue;ds.forEach(d=>days.add(d));
   for(const it of st.parsed[imp.id]){const {clean,carton}=tprClean(it.name);const p=swMatch(clean,null,swSizeFrom(clean),st.products);if(p)sold.set(p.id,(sold.get(p.id)||0)+it.units*(carton||1))}}
  return {sold,days}}
+// Packs counted per product on one weekly tobacco count.
+function tstCounted(st,count){const m=new Map();
+ for(const l of count?.counts||[]){if(!(l.cartons!=null||l.packs!=null))continue;const p=(l.pid&&st.products.find(x=>x.id===l.pid))||swMatch(l.name,l.sku,l.size,st.products);if(p)m.set(p.id,(m.get(p.id)||0)+(+l.cartons||0)*tprPC(p)+(+l.packs||0))}
+ return m}
 function tstCompute(sid){const st=TPR.stores[sid];if(!st?.ready)return null;
  const c=tprCompute(sid),today=dateISO(),count=st.count,costs=tprCostMap(st);
  const weekly=new Map(),price=new Map(),kpp=new Map();
  // Sales come from every till line matched to a product, costed or not; profit per pack only where there's a cost.
  if(c&&!c.empty){for(const [id,packs] of c.soldP){weekly.set(id,packs*c.perWeek);if(packs>0)price.set(id,(c.netP.get(id)||0)/packs)}
   for(const r of c.rows)if(r.packs>0)kpp.set(r.p.id,r.keep/r.packs)}
- const counted=new Map();
- for(const l of count?.counts||[]){if(!(l.cartons!=null||l.packs!=null))continue;const p=(l.pid&&st.products.find(x=>x.id===l.pid))||swMatch(l.name,l.sku,l.size,st.products);if(p)counted.set(p.id,(counted.get(p.id)||0)+(+l.cartons||0)*tprPC(p)+(+l.packs||0))}
+ const counted=tstCounted(st,count);
  // Deliveries after the count, and the newest Core-Mark SKU for each product.
  const inn=new Map(),code=new Map();
  for(const it of TPR.inv?.items||[]){const inv=it.inv;if(!inv)continue;const text=it.description||'',size=swSizeFrom(text)||swSizeFrom(it.pack_size||'');
@@ -145,6 +148,7 @@ function tstPageDraw(){if(page!=='tobaccostock')return;const body=$('tstBody');i
   ${slow.length&&x.slowValue>0?`<div class="card" style="margin-top:14px"><div class="section-title">💤 Money sitting on the shelf: ${aprMoney(x.slowValue)}</div><div class="smalltext">Over 8 weeks of stock, or not selling at all in the sales reports. Order less of these, or move them to the other store.</div>
    <table class="table sw-t"><thead><tr><th>Product</th><th>On hand</th><th>Sells /wk</th><th>Weeks of stock</th><th>Value</th></tr></thead><tbody>
    ${(TST.open.slow?slow:slow.slice(0,10)).map(r=>`<tr><td>${esc(r.p.name)}${tstSz(r.p)}<div class="task-meta">${esc(tstSup[r.p.supplier]||r.p.supplier||'')}</div></td><td>${tstQty(r)}</td><td>${r.weekly?tstR1(r.weekly):'none'}</td><td>${r.weekly?Math.round(r.weeksLeft)+' wk':'—'}</td><td>${r.value!=null?aprMoney(r.value):'—'}</td></tr>`).join('')}</tbody></table>${tstMore('slow',slow.length,10)}</div>`:''}
+  ${tshHtml(sid)}
   ${tstHistoryHtml(sid)}
   <div class="smalltext" style="margin-top:10px">Sales lost a week = weekly packs × the average price per pack in the sales reports. Imperial products are ordered on ExtraHub from the weekly count (Daily Paperwork); Core-Mark is ordered here.</div>`}
 const tstLossSort=(a,b)=>((b.keepPP??0)*b.weekly-(a.keepPP??0)*a.weekly)||((b.price||0)*b.weekly-(a.price||0)*a.weekly);

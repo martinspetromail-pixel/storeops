@@ -55,6 +55,21 @@ def main():
             eqv=page.evaluate("alcBsTotal(window.alcOrd.groups.beer_store)")
             ok('top up reaches 48 case equivalents (not 48 boxes)', 48<=eqv<48.6, eqv)
             ok('then shows the minimum is met', 'meets the 48-case minimum' in page.inner_text('#modal'))
+            # ---- LCBO: review CSV + LCBO upload file (same sku,qty template, sku = LCBO #) ----
+            page.evaluate(f"(()=>{{const pl={{stock:0,weekly:1,weeks:1}};window.alcOrd={{sup:'lcbo',days:14,basis:{{label:''}},groups:{{lcbo:[{{p:alcProd('{E}'),pl,cases:3,suggested:3}},{{p:{{...alcProd('{E}'),id:'l2',name:'Wine Two 750 ml'}},pl,cases:2,suggested:0}},{{p:{{...alcProd('{E}'),id:'l3',name:'Red Wine 750 ml',supplier_code:'12345'}},pl,cases:4,suggested:0}},{{p:{{...alcProd('{E}'),id:'l4',name:'No Number Wine',supplier_code:''}},pl,cases:1,suggested:0}}]}}}};alcOrderDraw()}})()")
+            page.wait_for_selector('#modal >> text=Download CSV + upload file')
+            ok('LCBO also has the upload-file-only button', page.is_visible('#modal >> text=Upload file only'))
+            with page.expect_download() as d1: page.click('#modal >> text=Download CSV + upload file')
+            with page.expect_download(timeout=10000) as d2: pass
+            f1,f2=d1.value,d2.value
+            ok('LCBO review CSV still downloads with the delivery charge', f1.suggested_filename.startswith('alcohol_order_') and 'LCBO delivery charge' in open(f1.path(),encoding='utf-8-sig').read())
+            raw=open(f2.path(),'rb').read()
+            ok('LCBO upload file is exactly the LCBO template format', raw==b'sku,qty\n99901,5\n12345,4', raw)
+            ok('LCBO upload file name', f2.suggested_filename.startswith('lcbo_upload_Kincardine_') and f2.suggested_filename.endswith('.csv'), f2.suggested_filename)
+            page.wait_for_timeout(500); t=page.inner_text('body')
+            ok('LCBO: tells you about the merged number and the line with no LCBO #', 'code 99901 was on two lines' in t and 'no LCBO #' in t and 'No Number Wine' in t, t[-400:])
+            with page.expect_download() as d3: page.click('#modal >> text=Upload file only')
+            ok('LCBO upload file only button gives the same file', open(d3.value.path(),'rb').read()==raw)
             ok('no browser errors', not [e for e in errs if 'WebSocket' not in e and 'status of 4' not in e], errs)
         finally:
             b.close(); srv.terminate()

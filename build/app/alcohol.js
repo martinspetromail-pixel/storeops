@@ -299,7 +299,10 @@ async function alcPdfLines(buf){
 async function alcUploadDoc(kind,sha,file){
  const ext=(file.name.split('.').pop()||'bin').toLowerCase().replace(/[^a-z0-9]/g,'').slice(0,5);const path=`${alcStoreId()}/${kind}/${sha}.${ext}`;
  const {error}=await client.storage.from('storeops-alcohol').upload(path,file,{upsert:false,contentType:file.type||'application/octet-stream'});
- if(error&&!/exist|duplicate/i.test(error.message))throw new Error('Could not save the document: '+error.message);return path;
+ if(error&&!/exist|duplicate/i.test(error.message)){
+  if(/row-level security|unauthori[sz]ed|jwt/i.test(error.message)){const {data}=await client.auth.getSession();if(!data?.session)throw new Error('You are signed out on this device. Sign out, sign back in, then attach the document again')}
+  throw new Error('Could not save the document: '+error.message)}
+ return path;
 }
 function alcImportErr(e){const m=e?.message||String(e);return m.startsWith('DUPLICATE:')?'⚠ '+m.replace('DUPLICATE:','Already imported —'):m}
 
@@ -417,9 +420,9 @@ async function alcSalesApply(){
 // ---------- Deliveries: Beer Store / LCBO (staff and owner) ----------
 function alcDeliveryStart(){
  window.alcDel={lines:[]};window.alcDelHtml=null;
- modal(`<h2>Receive delivery</h2><p class="smalltext">Attach the Beer Store bill of lading or LCBO delivery document: a PDF, or a photo of <b>every page</b>. StoreOps reads the delivery number and items; check them against what actually arrived, then confirm. The same delivery can't be received twice for ${esc(alcStoreName())}.</p>
+ modal(`<h2>Receive delivery</h2><p class="smalltext">Attach the Beer Store bill of lading or LCBO delivery document: a PDF, or a photo of <b>every page</b>. StoreOps reads the delivery number and items, so you don't need to type them; check them against what actually arrived, then confirm. The same delivery can't be received twice for ${esc(alcStoreName())}.</p>
  <div class="form-grid"><div class="field"><label>Supplier</label><select id="adKind"><option value="beer_store">Beer Store</option><option value="lcbo">LCBO</option></select></div>
- <div class="field"><label>Delivery / invoice number</label><input id="adRef" autocomplete="off" onblur="alcDelRefCheck()"></div></div>
+ <div class="field"><label>Delivery / invoice number <span class="smalltext">(optional)</span></label><input id="adRef" autocomplete="off" placeholder="Read from the document" onblur="alcDelRefCheck()"></div></div>
  <div class="field"><label>Delivery document (PDF or photos of all pages)</label><input type="file" id="adFile" accept="application/pdf,image/*" multiple onchange="alcDelFile()"></div>
  <div id="adMsg" class="smalltext"></div><div id="adLines"></div>
  <div class="toolbar" style="gap:8px;margin-top:8px"><button class="btn" onclick="alcStartScan('delivery',alcDelScanned)">📷 Scan item</button><button class="btn" onclick="alcDelSearch()">+ Add by name</button></div>
@@ -500,8 +503,10 @@ function alcDelSearch(){alcDelSnapshot();const q=prompt('Product name, UPC or LC
  const html=$('modal').innerHTML;window.alcDelHtml=html;modal(`<h2>Choose product</h2>${hits.map(p=>`<button class="btn" style="display:block;width:100%;text-align:left;margin:6px 0" onclick="alcDelRestore();alcDelAdd('${p.id}')">${esc(p.name)}<div class="smalltext">${p.supplier_packs_per_case}/case · ${esc(p.supplier_code||'')}</div></button>`).join('')}<div class="modal-actions"><button class="btn" onclick="alcDelRestore()">Back</button></div>`)}
 function alcDelAdd(id){alcDelSnapshot();const d=window.alcDel;if(d.lines.some(l=>l.product_id===id)){toast('Already in the list');return alcDelDraw()}d.lines.push({product_id:id,cases:'',loose:''});alcDelDraw();setTimeout(()=>$('adC'+(d.lines.length-1))?.focus(),50)}
 async function alcDelApply(){
- alcDelSnapshot();const d=window.alcDel,kind=$('adKind').value,ref=$('adRef').value.trim();
- if(!ref)return toast('Enter the delivery / invoice number');if(!d.pages?.length)return toast('Attach the delivery document (PDF or photos)');if(!d.lines.length)return toast('Add the items received');
+ alcDelSnapshot();const d=window.alcDel,kind=$('adKind').value;
+ if(!d.pages?.length)return toast('Attach the delivery document (PDF or photos)');
+ // v67: the number is optional. Blank (not on the document or not readable) = the document's fingerprint; the same document still can't be received twice.
+ const ref=$('adRef').value.trim()||('DOC-'+String(d.sha||'').slice(0,8).toUpperCase());if(!d.lines.length)return toast('Add the items received');
  if((d.unmatched||[]).length&&!confirm(`${d.unmatched.length} document line(s) have no product and will be skipped. Continue?`))return;
  const lines=[];for(const l of d.lines){const p=alcProd(l.product_id),c=Number(l.cases||0),x=Number(l.loose||0);
   if(!Number.isInteger(c)||c<0||x<0||!Number.isFinite(x))return toast('Quantities must be whole numbers');const packs=Math.round((c*p.supplier_packs_per_case+x)*1000)/1000;
@@ -569,7 +574,7 @@ function alcOrderDraw(){
  ${shown.map(l=>{const i=lines.indexOf(l);return `<tr><td>${esc(l.p.name)}<div class="smalltext">${esc(l.p.supplier_code||'')} · ${l.p.supplier_packs_per_case}/case${sup==='beer_store'&&alcBsEq(l.p)<1?' · counts ½ to the minimum':''}${l.p.supplier==='other'?' · alternate supplier':''}</div></td><td>${esc(alcStockText(l.p,l.pl.stock))}</td><td>${l.pl.weekly}</td><td>${l.suggested}${ALC.fixedOk?` <button class="btn small" title="Set a minimum to keep on hand" onclick="alcFixedModal('${l.p.id}',true)">${l.pl.fixed?'📌 '+esc(alcFixedText(l.p)):'📌'}</button>${l.pl.raiseTo?alcRaiseHtml(l.p,l.pl,true):''}`:''}</td><td><input type="number" min="0" step="1" inputmode="numeric" value="${l.cases}" style="width:64px" onchange="alcOrdSet(${i},this.value)"></td></tr>`}).join('')||'<tr><td colspan="5">Nothing suggested for this supplier.</td></tr>'}
  </tbody></table></div>
  <div style="margin-top:8px"><b>${total} cases</b>${sup==='beer_store'&&eq!==total?` (${alcHalf(eq)} toward the minimum)`:''}${cost?` · est. product cost ${alcMoney(cost)} before tax &amp; deposit`:''}</div>
- <div class="modal-actions"><button class="btn" onclick="alcOrdAdd()">+ Add product</button><button class="btn" onclick="closeModal()">Close</button>${sup==='beer_store'?`<button class="btn" onclick="alcBeerStoreUpload()" ${total?'':'disabled'} title="Just the file for the Beer Store website">⬇ Upload file only</button>`:''}<button class="btn primary" onclick="alcDownloadOrder('${sup}')" ${total?'':'disabled'}>${sup==='beer_store'?'Download CSV + upload file':'Download CSV'}</button></div>`);
+ <div class="modal-actions"><button class="btn" onclick="alcOrdAdd()">+ Add product</button><button class="btn" onclick="closeModal()">Close</button>${ALC_UPLOAD[sup]?`<button class="btn" onclick="alcUploadFile('${sup}')" ${total?'':'disabled'} title="Just the file for the ${alcSupplierLabel[sup]} website">⬇ Upload file only</button>`:''}<button class="btn primary" onclick="alcDownloadOrder('${sup}')" ${total?'':'disabled'}>${ALC_UPLOAD[sup]?'Download CSV + upload file':'Download CSV'}</button></div>`);
 }
 function alcSetOrderDays(d){d=Number(d)||0;if(d&&!(Number.isInteger(d)&&d>=1&&d<=120))return toast('Enter 1 to 120 days');
  const edited=Object.values(window.alcOrd?.groups||{}).flat().some(l=>l.cases!==l.suggested);if(edited&&!confirm('Recalculate the order for the new number of days? Cases you changed by hand will be reset.'))return;
@@ -621,20 +626,24 @@ function alcDownloadOrder(s){
  const csv='﻿'+[head,...data].map(r=>r.map(cell).join(',')).join('\r\n');
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.download=`alcohol_order_${store.replace(/\W+/g,'_')}_${s}_${dateISO()}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1500);
  alcSaveOrder(s,g).catch(e=>toast('Order downloaded, but not saved for the delivery check: '+e.message));
- if(s==='beer_store')setTimeout(()=>alcBeerStoreUpload(),700);
+ if(ALC_UPLOAD[s])setTimeout(()=>alcUploadFile(s),700);
 }
-/* The Beer Store website's order upload: plain "sku,qty" (their download_template.csv) — no BOM, Unix line endings,
-   no blank line at the end. sku = the Beer Store code, qty = cases. The same code on two lines is added together. */
-function alcBeerStoreFile(lines){const by=new Map(),noCode=[],merged=new Set();
+/* The Beer Store and LCBO websites' order upload: the same plain "sku,qty" file (their download_template.csv) — no BOM,
+   Unix line endings, no blank line at the end. sku = the supplier code (Beer Store code / LCBO #), qty = cases.
+   The same code on two lines is added together. */
+const ALC_UPLOAD={beer_store:'beer_store_upload',lcbo:'lcbo_upload'};
+function alcUploadText(lines){const by=new Map(),noCode=[],merged=new Set();
  for(const l of lines){if(!(l.cases>0))continue;const code=String(l.p.supplier_code||'').trim();if(!code){noCode.push(l.p.name);continue}
   if(by.has(code))merged.add(code);by.set(code,(by.get(code)||0)+l.cases)}
  const text=['sku,qty',...[...by].map(([c,q])=>`${/[",\n]/.test(c)?'"'+c.replace(/"/g,'""')+'"':c},${q}`)].join('\n');
  return {text,noCode,merged:[...merged],count:by.size}}
-function alcBeerStoreUpload(){const o=window.alcOrd;if(!o)return;const r=alcBeerStoreFile(o.groups.beer_store||[]);
- if(!r.count)return toast('Nothing with a Beer Store code to upload');
- const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([r.text],{type:'text/csv'}));a.download=`beer_store_upload_${alcStoreName().replace(/\W+/g,'_')}_${dateISO()}.csv`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500);
- const warn=[r.merged.length?`code ${r.merged.join(', ')} was on two lines — cases added together`:'',r.noCode.length?`left out (no Beer Store code): ${r.noCode.slice(0,3).join(', ')}${r.noCode.length>3?'…':''}`:''].filter(Boolean);
- toast(`Beer Store upload file: ${r.count} item${r.count===1?'':'s'}`+(warn.length?' · '+warn.join(' · '):''))}
+const alcBeerStoreFile=alcUploadText;
+function alcUploadFile(sup){const o=window.alcOrd;if(!o||!ALC_UPLOAD[sup])return;const r=alcUploadText(o.groups[sup]||[]),lab=alcSupplierLabel[sup];
+ if(!r.count)return toast(`Nothing with a${sup==='lcbo'?'n LCBO #':' '+lab+' code'} to upload`);
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([r.text],{type:'text/csv'}));a.download=`${ALC_UPLOAD[sup]}_${alcStoreName().replace(/\W+/g,'_')}_${dateISO()}.csv`;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500);
+ const warn=[r.merged.length?`code ${r.merged.join(', ')} was on two lines — cases added together`:'',r.noCode.length?`left out (no ${sup==='lcbo'?'LCBO #':lab+' code'}): ${r.noCode.slice(0,3).join(', ')}${r.noCode.length>3?'…':''}`:''].filter(Boolean);
+ toast(`${lab} upload file: ${r.count} item${r.count===1?'':'s'}`+(warn.length?' · '+warn.join(' · '):''))}
+function alcBeerStoreUpload(){return alcUploadFile('beer_store')}
 // Save the downloaded order so the delivery can be checked against it. Downloading again the same day replaces that day's open order.
 async function alcSaveOrder(s,g){
  if(s!=='beer_store'&&s!=='lcbo')return;
