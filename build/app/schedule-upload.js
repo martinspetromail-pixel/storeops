@@ -6,17 +6,32 @@
    weeks whose final schedule was uploaded for payroll, and days where staff fixed handover times. */
 const schFmt=t=>{const [h,m]=String(t).slice(0,5).split(':').map(Number);const ap=h>=12?'pm':'am',h12=h%12||12;return `${h12}${m?':'+String(m).padStart(2,'0'):''}${ap}`};
 const schRange=(s,e)=>`${schFmt(s)}–${schFmt(e)}`;
-const schDay=d=>new Date(d+'T12:00:00').toLocaleDateString('en-CA',{weekday:'short',month:'short',day:'numeric'});
+const schDay=d=>new Date(d+'T12:00:00').toLocaleDateString('en-CA',{weekday:'short',month:'short',day:'numeric',...(d.slice(0,4)===dateISO().slice(0,4)?{}:{year:'numeric'})});
+
+/* Typing "Jan 1" in December makes Excel save this year's January, so the shifts landed 12 months back (21 Dec 2026).
+   Weeks start on Friday, and the same date a year apart is never the same weekday: a week start that isn't a Friday, but is
+   one in the next or previous year and close to today, has the wrong year. Returns {week, typed, fixed, bad}. */
+function schWeekStart(serial){const typed=excelSerialToDate(serial),fri=d=>d.getUTCDay()===5;
+ if(fri(typed))return {week:typed,typed,fixed:false,bad:false};
+ const now=new Date(dateISO()+'T00:00:00Z').getTime();
+ for(const n of [1,-1]){const d=new Date(Date.UTC(typed.getUTCFullYear()+n,typed.getUTCMonth(),typed.getUTCDate()));
+  if(fri(d)&&Math.abs(d.getTime()-now)<=120*86400000)return {week:d,typed,fixed:true,bad:false}}
+ return {week:typed,typed,fixed:false,bad:true}}
+const schLong=d=>new Date(toISODate(d)+'T12:00:00').toLocaleDateString('en-CA',{weekday:'long',year:'numeric',month:'long',day:'numeric'});
+const schYearNote=w=>`The file says the week starts ${schLong(w.typed)}. Weeks start on a Friday, so this was read as ${schLong(w.week)}.`;
 
 async function importSchedule(){
  if(selectedStoreId==='ALL')return toast('Select one store before importing.');
  const f=$('scheduleFile').files[0];if(!f)return toast('Choose a schedule workbook first.');
  let wb;try{wb=XLSX.read(await f.arrayBuffer(),{type:'array',cellDates:false})}catch(e){return toast('Could not read that file as a schedule workbook.')}
  const grids=findScheduleGrids(wb);if(!grids.length)return toast('No "Weekly Work Schedule" grid found in that file.');
+ const weeks=grids.map(g=>schWeekStart(g.weekStartSerial)),badWeek=weeks.find(w=>w.bad);
+ if(badWeek){alert(`Nothing was uploaded. The file says the week starts ${schLong(badWeek.typed)}, but schedule weeks start on a Friday.\n\nFix the "Week Start" date in the workbook (check the year too), save it and upload again.`);return}
+ const yearNotes=[...new Set(weeks.filter(w=>w.fixed).map(schYearNote))];
  const sid=selectedStoreId,emps=employees.filter(e=>e.store_id===sid&&e.active);
  // 1. What the file says. A person's row is the truth for all 7 days of its week (blank / x = day off).
  const want=new Map(),covered=new Map(),errors=[],conflicts=[],unreadable=[];let minD=null,maxD=null;
- for(const grid of grids){const week=excelSerialToDate(grid.weekStartSerial);
+ for(const [gi,grid] of grids.entries()){const week=weeks[gi].week;
   for(const {name,row} of grid.employeeRows){const emp=emps.find(e=>e.full_name.toLowerCase()===name.toLowerCase());
    for(let di=0;di<7;di++){const c=grid.dayColIdx[SCHEDULE_DAY_COLS[di]];const date=toISODate(new Date(week.getTime()+di*86400000));
     if(!minD||date<minD)minD=date;if(!maxD||date>maxD)maxD=date;
@@ -54,6 +69,7 @@ async function importSchedule(){
  const ul=a=>`<ul style="margin:4px 0 10px 18px;padding:0">${a.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`;
  const icon={change:'✏️',add:'➕',remove:'➖'};
  modal(`<h2>Schedule upload — check the changes</h2>
+  ${yearNotes.map(n=>`<div class="notice" data-sch-year>📅 ${esc(n)}</div>`).join('')}
   ${plan.lines.length?`<div class="smalltext">The file replaces the schedule for each person in it, for ${esc(schDay(minD))} – ${esc(schDay(maxD))}.</div><ul id="schPlan" style="margin:8px 0 10px 18px;padding:0;list-style:none">${plan.lines.map(l=>`<li data-kind="${l.kind}">${icon[l.kind]} ${esc(l.desc)}</li>`).join('')}</ul>`:'<div class="notice">Nothing to change — the saved schedule already matches this file.</div>'}
   ${plan.skipped.length?`<div class="pw-unclear" style="background:#fff7e6;border:1px solid #f5d08a;border-radius:10px;padding:8px 10px;font-size:13px"><b>Left as is</b>${ul(plan.skipped)}</div>`:''}
   ${unreadable.length?`<div class="smalltext"><b>Couldn't read these cells</b> (nothing changed for them):${ul(unreadable)}</div>`:''}

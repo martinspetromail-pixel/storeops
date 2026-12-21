@@ -396,15 +396,15 @@ async function payFinalRead(){const f=$('payFinFile').files[0],store=$('payFinSt
  let wb;try{wb=XLSX.read(await f.arrayBuffer(),{type:'array',cellDates:false})}catch(e){return toast('Could not read that file')}
  const grids=findScheduleGrids(wb);if(!grids.length)return toast('No "Weekly Work Schedule" grid found in that file');
  const active=employees.filter(e=>e.active!==false);const local=active.filter(e=>e.store_id===store);
- const byWeek=new Map(),unknown=new Set();
- for(const g of grids){const week=toISODate(excelSerialToDate(g.weekStartSerial));if(!byWeek.has(week))byWeek.set(week,[]);
+ const byWeek=new Map(),unknown=new Set(),yearNotes=new Set();
+ for(const g of grids){const ws=schWeekStart(g.weekStartSerial),week=toISODate(ws.week);if(ws.fixed)yearNotes.add(schYearNote(ws));if(!byWeek.has(week))byWeek.set(week,[]);
   for(const {name,row} of g.employeeRows){const emp=local.find(e=>e.full_name.toLowerCase()===name.toLowerCase())||active.find(e=>e.full_name.toLowerCase()===name.toLowerCase());
    for(let di=0;di<7;di++){const c=g.dayColIdx[SCHEDULE_DAY_COLS[di]];if(c===undefined)continue;const ps=parseShiftText(row[c]);if(!ps)continue;if(!emp){unknown.add(name);continue}
     byWeek.get(week).push({store_id:store,week_start:week,employee_id:emp.id,work_date:PAY.add(week,di),start_time:ps.start,end_time:ps.end,label:ps.label,_name:emp.full_name})}}}
  const bad=[...byWeek.keys()].filter(w=>PAY.dow(w)!==5);
  window._payFinal={store,weeks:byWeek,file:f.name};
  const list=[...byWeek.entries()].map(([w,rs])=>{const h=rs.reduce((n,r)=>n+PAY.shiftMinutes(r.start_time,r.end_time),0)/60;return `<li>Week of <b>${payFmt(w)}</b>: ${rs.length} shifts, ${payH(h)} h, ${(n=>n+(n===1?' person':' people'))(new Set(rs.map(r=>r.employee_id)).size)}${PAYUI.data.finalSet.has(store+'|'+w)?' <span class="badge">replaces the earlier final schedule</span>':''}</li>`}).join('');
- $('payFinOut').innerHTML=`<ul>${list}</ul>${unknown.size?`<div class="notice">Not matched to anyone in StoreOps (their hours are left out): <b>${[...unknown].map(esc).join(', ')}</b>. Check the spelling matches their StoreOps name.</div>`:''}${bad.length?'<div class="notice">A week in this file doesn\'t start on a Friday — check the "Week start" date.</div>':''}`;
+ $('payFinOut').innerHTML=`${[...yearNotes].map(n=>`<div class="notice">📅 ${esc(n)}</div>`).join('')}<ul>${list}</ul>${unknown.size?`<div class="notice">Not matched to anyone in StoreOps (their hours are left out): <b>${[...unknown].map(esc).join(', ')}</b>. Check the spelling matches their StoreOps name.</div>`:''}${bad.length?'<div class="notice">A week in this file doesn\'t start on a Friday — check the "Week start" date.</div>':''}`;
  $('payFinBtn').textContent='Use for payroll';$('payFinBtn').onclick=payFinalSave}
 async function payFinalSave(){const F=window._payFinal;if(!F)return;$('payFinBtn').disabled=true;
  try{for(const [w,rs] of F.weeks){let r=await client.from('payroll_hours').delete().eq('store_id',F.store).eq('week_start',w);if(r.error)throw r.error;

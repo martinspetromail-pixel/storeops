@@ -61,6 +61,26 @@ def main():
             m=upload('/tmp/s3.xlsx'); save()
             ok('a file with only Catherine leaves Kim untouched', shifts(KIM)==f"{D(0)} 10:30-19:00, {D(2)} 07:00-15:00, {D(3)} 06:00-14:00, {D(4)} 05:45-14:00, {D(5)} 06:00-14:00" and shifts(CAT)==f"{D(0)} 10:30-19:00, {D(6)} 05:45-14:00")
             ok('no overlapping shifts anywhere', sql("select count(*) from schedules a join schedules b on a.employee_id=b.employee_id and a.work_date=b.work_date and a.id<b.id and a.start_time<b.end_time and b.start_time<a.end_time")=='0')
+            # Wrong year typed (Excel fills in the current year): read as the Friday it was meant to be, and say so
+            wrong=next(d for d in [fri+datetime.timedelta(days=7*k) for k in range(0,12)] if not (d.month==2 and d.day==29))
+            typed=wrong.replace(year=wrong.year-1)
+            make_wb('/tmp/s5.xlsx',typed.isoformat(),[('Catherine',['x','x','x','x','x','6am-2pm','x'])])
+            before=sql("select count(*) from schedules where work_date<'%s'"%(today-datetime.timedelta(days=200)))
+            m=upload('/tmp/s5.xlsx')
+            ok('wrong year: the preview says which date was used', 'The file says the week starts' in m and str(typed.year) in m and page.is_visible('[data-sch-year]'), m)
+            save()
+            ok('wrong year: the shift lands in the right year', sql(f"select count(*) from schedules where employee_id='{CAT}' and work_date='{(wrong+datetime.timedelta(days=5)).isoformat()}' and start_time='06:00'")=='1')
+            ok('wrong year: nothing saved a year back', sql("select count(*) from schedules where work_date<'%s'"%(today-datetime.timedelta(days=200)))==before)
+            ok('the calendar opens on the right month', page.evaluate('()=>scheduleMonth')==wrong.isoformat()[:7])
+            # the payroll final schedule reads the date the same way
+            serial=(typed-datetime.date(1899,12,30)).days
+            ok('helper: Friday kept as is', page.evaluate("s=>{const w=schWeekStart(s);return !w.fixed&&!w.bad}",(fri-datetime.date(1899,12,30)).days))
+            ok('helper: wrong year fixed', page.evaluate("s=>toISODate(schWeekStart(s).week)",serial)==wrong.isoformat())
+            # not a Friday in any nearby year: stop, save nothing
+            make_wb('/tmp/s6.xlsx',D(2),[('Catherine',['6am-2pm','x','x','x','x','x','x'])]); n=sql('select count(*) from schedules'); box=[]
+            page.evaluate(f"()=>{{selectedStoreId='{KC}';go('schedule')}}"); page.wait_for_selector('#scheduleFile'); page.set_input_files('#scheduleFile','/tmp/s6.xlsx')
+            page.once('dialog',lambda d:(box.append(d.message),d.accept())); page.click('button[onclick="importSchedule()"]'); page.wait_for_timeout(1000)
+            ok('not a Friday: upload stops with a plain message', box and 'weeks start on a Friday' in box[0] and sql('select count(*) from schedules')==n, box)
             ok('no browser errors', not [e for e in errs if not any(x in e for x in ['WebSocket','net::','status of 4'])], str(errs)[:300])
         finally: srv.terminate(); b.close()
     print(f"{sum(r[1] for r in results)}/{len(results)} passed")
