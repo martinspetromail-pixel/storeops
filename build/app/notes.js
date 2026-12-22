@@ -357,7 +357,7 @@ function nbManageTemplates(){modal(`<h2>🧩 Templates</h2><div class="smalltext
 async function nbDeleteTemplate(id){if(!confirm('Delete this template?'))return;const {error}=await client.from('note_pages').delete().eq('id',id).eq('is_template',true);if(error)return toast(error.message);NB.templates=NB.templates.filter(t=>t.id!==id);nbManageTemplates()}
 async function nbStarter(){const mk=async(title,area,color,icon,secs)=>{const {data,error}=await client.from('note_notebooks').insert({owner_id:profile.id,title,area,color,icon,sort:NB.notebooks.length}).select().single();if(error)throw error;NB.notebooks.push(data);
   const r=await client.from('note_sections').insert(secs.map((t,i)=>({owner_id:profile.id,notebook_id:data.id,title:t,sort:i}))).select();if(r.error)throw r.error;return data};
- try{await mk('Stores','work','#2563eb','🏪',['Kincardine','Port Elgin','Both stores']);await mk('Suppliers','work','#0f766e','🚚',['Core-Mark','Beer Store & LCBO','Others']);await mk('Personal','personal','#be185d','🏠',['General','Ideas'])}
+ try{await mk('Stores','work','#2563eb','🏪',(stores.length>1?[...stores.map(s=>s.name).sort(),'Both stores']:stores.map(s=>s.name)));await mk('Suppliers','work','#0f766e','🚚',['Core-Mark','Beer Store & LCBO','Others']);await mk('Personal','personal','#be185d','🏠',['General','Ideas'])}
  catch(e){return toast(e.message||String(e))}
  if(typeof plState!=='undefined'&&plState.area!=='both'&&typeof plSetArea==='function')plSetArea('both');nbState.nb=null;nbState.sec=null;nbState.page=null;nbSave();toast('Notebooks ready');renderNotes()}
 
