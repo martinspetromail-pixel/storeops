@@ -156,6 +156,19 @@ function nameMatch(desc,products){const f=descFormat(desc);if(!f||!f.words.lengt
  if(!hits.length)return null;hits.sort((a,b)=>a.extra-b.extra);
  // one clear best: the fewest extra words in the product name ("Labatt Blue" over "Labatt Blue Light"), and only one with that many
  if(hits.length>1&&hits[0].extra===hits[1].extra)return null;return hits[0].p}
+// v81: a delivery line for a product the store doesn't have yet -> catalogue details ("COWBELL HAZY DAYS IPA, 473ML 6TC CAN" ->
+// "Cowbell Hazy Days IPA 6X473 ml Can", 6 per pack, 4 packs a case). null when the line has no mL size (empties, deposits, fees).
+const STD_CASE={1:24,4:6,6:4,8:3};
+function newProductFromLine(l){
+ const desc=String(l&&l.description||'').trim(),f=descFormat(desc);if(!f||!f.words.length||/\b(empt(y|ies)|returns?|deposit)\b/i.test(desc))return null;
+ const base=desc.slice(0,desc.search(/\d{3,4}\s*ML\b/i)).replace(/\b(\d+\.\d+)\s*$/,'$1%').replace(/[\s,;-]+$/,'').trim();if(!/[a-z]{2}/i.test(base))return null;
+ const cu=+(String(l.unit_code||'').match(/^C(\d{1,2})$/i)||[])[1]||0,units=cu>=1&&cu<=48?cu:f.units;
+ const title=base.toLowerCase().replace(/(^|[\s\-\/(.])([a-z])/g,(m,a,b)=>a+b.toUpperCase()).replace(/\b(Ipa|Apa|Ddh|Vqa|Neipa)\b/g,x=>x.toUpperCase());
+ const box=/\b(btl|bt|bottles?|tb|eb)\b|\d(TB|EB)\b/i.test(desc)?'Bottle':'Can';
+ const cs=Number(l.cases_shipped),q=Number(l.qty_delivered);let ppc=Number(l.case_qty)||0;
+ if(!ppc&&cs>0&&q>0&&Number.isInteger(q/cs)&&units*q/cs<=48)ppc=q/cs;
+ if(!Number.isInteger(ppc)||ppc<1||ppc>200)ppc=STD_CASE[units]||1;
+ return {name:`${title} ${units>1?units+'X':''}${f.ml} ml ${box}`,units,ppc}}
 function mapDeliveryLines(doc,products,aliases){
  const byCode=new Map(),alias=new Map();
  for(const p of products)if(p.active!==false&&p.supplier_code)byCode.set(codeKey(p.supplier_code),p);
@@ -235,6 +248,6 @@ function parseNicotineSummary(rows,sheet){const out=[];let section=null,start=nu
 
 // A suggestion is pre-filled only when it is clearly the best AND the size / pack count agree with the POS item.
 function confidentMatch(name,sugg){const t=sugg[0],u=sugg[1];if(!t||t.score<9||(u&&t.score-u.score<2))return false;const f=formatOf(name),pf=formatOf(t.p.name);if(f&&pf&&(f.ml!==pf.ml||f.units!==pf.units))return false;if(f&&!pf)return false;return true}
-const api={descFormat,nameMatch,parseNicotineSummary,parseSalesAll,confidentMatch,mapDeliveryLines,codeKey,linkSingles,pdfTextLines,parseSalesMix,parsePriceList,parseDelivery,suggestProducts,formatOf,posKey};
+const api={newProductFromLine,descFormat,nameMatch,parseNicotineSummary,parseSalesAll,confidentMatch,mapDeliveryLines,codeKey,linkSingles,pdfTextLines,parseSalesMix,parsePriceList,parseDelivery,suggestProducts,formatOf,posKey};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.AlcoholParsers=api;
 })(typeof window!=='undefined'?window:globalThis);

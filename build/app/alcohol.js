@@ -451,12 +451,19 @@ function alcDeliveryStart(){
  <div class="modal-actions"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" id="adGo" onclick="alcDelApply()">Confirm received</button></div>`);
  alcDelDraw();
 }
-function alcDelSnapshot(){const d=window.alcDel;if(!d)return;d.kind=$('adKind')?.value||d.kind;d.ref=$('adRef')?.value??d.ref;d.lines.forEach((l,i)=>{const c=$('adC'+i),x=$('adL'+i);if(c)l.cases=c.value;if(x)l.loose=x.value})}
+function alcDelSnapshot(){const d=window.alcDel;if(!d)return;d.kind=$('adKind')?.value||d.kind;d.ref=$('adRef')?.value??d.ref;d.lines.forEach((l,i)=>{const c=$('adC'+i),x=$('adL'+i);if(c)l.cases=c.value;if(x)l.loose=x.value});(d.unmatched||[]).forEach((u,i)=>{if(!u.add||!$('adnN'+i))return;u.add.name=$('adnN'+i).value;u.add.qty=$('adnQ'+i).value;u.add.ppc=$('adnC'+i).value;u.add.units=$('adnU'+i).value})}
 function alcDelMsg(){const d=window.alcDel,b=$('adMsg');if(d&&b)b.innerHTML=(d.dupMsg||'')+(d.msg||'')}
 function alcDelRestore(){const d=window.alcDel;modal(window.alcDelHtml);if(d.kind)$('adKind').value=d.kind;if(d.ref)$('adRef').value=d.ref;alcDelMsg();alcDelDraw()}
 function alcDelDraw(){
  const d=window.alcDel,box=$('adLines');if(!box)return;window.alcDelHtml=window.alcDelHtml||$('modal').innerHTML;
- const um=(d.unmatched||[]).map((u,i)=>`<div class="card" style="margin:6px 0;border-left:4px solid #d97706"><b>Not matched:</b> ${esc(u.label)}<div class="row" style="margin-top:6px;gap:6px"><button class="btn small" onclick="alcDelMatch(${i})">Choose product</button><button class="btn small" onclick="alcDelSnapshot();window.alcDel.skipped.push(window.alcDel.unmatched.splice(${i},1)[0]);alcDelDraw()">Skip line</button></div></div>`).join('');
+ const btn=(i,add)=>`<div class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap">${add?'':`<button class="btn small" onclick="alcDelNew(${i})">Add as new product</button>`}<button class="btn small" onclick="alcDelMatch(${i})">${add?'Already in my list':'Choose product'}</button><button class="btn small" onclick="alcDelSnapshot();window.alcDel.skipped.push(window.alcDel.unmatched.splice(${i},1)[0]);alcDelDraw()">Skip line</button></div>`;
+ // v81: a line that isn't in the product list is a new product: it is added when the delivery is confirmed.
+ const um=(d.unmatched||[]).map((u,i)=>{const a=u.add;if(!a)return `<div class="card" style="margin:6px 0;border-left:4px solid #d97706"><b>Not matched:</b> ${esc(u.label)}${btn(i)}</div>`;
+  const num=(id,l,v)=>`<div style="flex:1;min-width:84px"><label class="smalltext" for="${id}">${l}</label><input id="${id}" type="number" min="1" step="1" inputmode="numeric" value="${esc(String(v??''))}" style="width:100%"></div>`;
+  return `<div class="card" style="margin:6px 0;border-left:4px solid #15803d"><b>🆕 New product</b> — added to inventory when you confirm<div class="smalltext">Document: ${esc(u.label)}</div>
+  <label class="smalltext" for="adnN${i}">Name</label><input id="adnN${i}" value="${esc(a.name)}" autocomplete="off" style="width:100%">
+  <div class="row" style="gap:6px;margin-top:6px">${num('adnQ'+i,'Packs received',a.qty)}${num('adnC'+i,'Packs per case',a.ppc)}${num('adnU'+i,'Cans per pack',a.units)}</div>
+  ${a.like?`<div class="smalltext" style="margin-top:6px;color:#b45309">⚠ Similar to one you have: <b>${esc(a.like.name)}</b> <button class="btn small" onclick="alcDelUse(${i},'${a.like.id}')">It's this one</button></div>`:''}${btn(i,true)}</div>`}).join('');
  box.innerHTML=um+(d.lines.length?`<table class="table"><thead><tr><th>Product</th><th>Cases</th><th>Loose packs</th><th></th></tr></thead><tbody>${d.lines.map((l,i)=>{const p=ALC.products.find(x=>x.id===l.product_id);return `<tr><td>${esc(p?.name||'?')}<div class="smalltext">${p?.supplier_packs_per_case||'?'}/case${l.hint?' · document: '+esc(l.hint):''}</div>${(l.warn||[]).map(w=>`<div class="smalltext" style="color:#b45309">⚠ ${esc(w)} — check the delivery</div>`).join('')}</td><td><input id="adC${i}" type="number" min="0" step="1" inputmode="numeric" value="${l.cases??''}" style="width:70px"></td><td><input id="adL${i}" type="number" min="0" step="1" inputmode="numeric" value="${l.loose??''}" style="width:70px"></td><td><button class="btn small" onclick="alcDelSnapshot();window.alcDel.lines.splice(${i},1);alcDelDraw()">✕</button></td></tr>`}).join('')}</tbody></table>`:'<div class="smalltext" style="margin-top:8px">No items added yet.</div>')+((d.skipped||[]).length?`<div class="smalltext">Skipped: ${d.skipped.map(x=>esc(x.label)).join('; ')}</div>`:'');
 }
 async function alcDelRefCheck(){const ref=($('adRef')?.value||'').trim().toUpperCase();if(!ref){window.alcDel.dupMsg='';return alcDelMsg()}const kind=$('adKind').value;
@@ -494,15 +501,34 @@ function alcDelApplyDoc(doc){
  for(const m of r.matched){const ppc=m.product.supplier_packs_per_case;const ex=d.lines.find(l=>l.product_id===m.product.id);
   if(ex){const tot=(Number(ex.cases||0)*ppc+Number(ex.loose||0))+m.packs;ex.cases=Math.floor(tot/ppc);ex.loose=tot%ppc;ex.hint+=' + '+m.label;ex.warn=[...(ex.warn||[]),...m.warn];ex.doc=(ex.doc||0)+m.packs}
   else d.lines.push({product_id:m.product.id,cases:Math.floor(m.packs/ppc),loose:Math.round((m.packs%ppc)*1000)/1000,hint:m.label+(m.byName?' · matched by name':''),warn:m.warn,code:m.code,manualCode:!!(m.byName&&m.code),fromDoc:true,doc:m.packs})}
- d.unmatched=r.unmatched;d.short=r.short||[];
+ d.unmatched=r.unmatched;d.short=r.short||[];for(const u of d.unmatched)u.add=alcDelNewFrom(u);
+ const nNew=d.unmatched.filter(u=>u.add).length,nPick=d.unmatched.length-nNew;
  const ACCT={'33267':'kincardine','33264':'port elgin'};const shipNo=(String(doc.ship_to||'').match(/\b(33267|33264)\b/)||[])[1];
  const other=stores.find(x=>x.id!==alcStoreId()&&doc.ship_to&&(doc.ship_to.toLowerCase().includes(x.name.toLowerCase())||(shipNo&&ACCT[shipNo]===x.name.toLowerCase())));
- const parts=[`Read ${(doc.lines||[]).length} lines: <b>${r.matched.length} matched</b>${r.unmatched.length?`, <b>${r.unmatched.length} need a product</b>`:''}${d.short.length?`, <b>${d.short.length} not picked up</b>`:''}. Check each against what arrived.`];
+ const parts=[`Read ${(doc.lines||[]).length} lines: <b>${r.matched.length} matched</b>${nNew?`, <b>${nNew} new</b>`:''}${nPick?`, <b>${nPick} need a product</b>`:''}${d.short.length?`, <b>${d.short.length} not picked up</b>`:''}. Check each against what arrived.`];
  if(d.short.length)parts.push(`<div class="card" style="margin:6px 0;border-left:4px solid #b91c1c"><b>Ordered but not picked up</b> (nothing added to stock):<ul style="margin:4px 0 0 18px">${d.short.map(x=>`<li>${esc(x.label)}${x.product?` <span class="smalltext">(${esc(x.product.name)})</span>`:''}</li>`).join('')}</ul></div>`);
  if(other)parts.unshift(`<div class="error">⚠ This document is addressed to ${esc(other.name)}, not ${esc(alcStoreName())}.</div>`);
  for(const w of doc.warnings||[])parts.push(`<div style="color:#b45309">⚠ ${esc(w)}</div>`);
  d.msg=parts.join('');alcDelDraw();alcDelRefCheck();
 }
+// What a new line would be saved as, plus the closest product of the same size already in the list (in case it isn't really new).
+function alcDelNewFrom(u){const n=AP().newProductFromLine(u.line);if(!n)return null;const f=AP().formatOf(n.name);
+ const same=ALC.products.filter(p=>{const pf=p.active&&!p.parent_product_id&&AP().formatOf(p.name);return pf&&f&&pf.ml===f.ml&&pf.units===f.units});
+ const s=AP().suggestProducts(n.name,same,1)[0];
+ return {...n,qty:Number(u.qty)>0?u.qty:'',like:s&&s.score>=9?{id:s.p.id,name:s.p.name}:null}}
+function alcDelNew(i){alcDelSnapshot();const u=window.alcDel.unmatched[i];if(!u)return;u.add=alcDelNewFrom(u)||{name:String(u.line?.description||'').trim(),units:1,ppc:'',qty:Number(u.qty)>0?u.qty:''};alcDelDraw()}
+function alcDelUse(i,id){alcDelSnapshot();window.alcDelMI=i;window.alcDelMatchHits=[alcProd(id)];window.alcDelHtml=window.alcDelHtml||$('modal').innerHTML;alcDelMatchPick(0)}
+// Saves the new products, then moves them to the received lines (so a retry never adds them twice).
+async function alcDelAddNew(kind){const d=window.alcDel,done=[];
+ for(const u of d.unmatched.filter(u=>u.add)){const a=u.add;
+  const {data,error}=await client.rpc('storeops_alcohol_delivery_product',{p_store:alcStoreId(),p_kind:kind,p_name:a.name.trim(),p_code:u.code||null,p_code_is_alias:u.line?.order_qty!=null,p_units:Number(a.units),p_case:Number(a.ppc)});
+  if(error)throw error;const p=data.product,qty=Number(a.qty),ppc=p.supplier_packs_per_case;
+  const k=ALC.products.findIndex(x=>x.id===p.id);if(k>=0)ALC.products[k]=p;else ALC.products.push(p);
+  d.unmatched.splice(d.unmatched.indexOf(u),1);if(data.status==='added')done.push(p.name);
+  const docQty=Number(u.qty)>0?Number(u.qty):null,ex=d.lines.find(l=>l.product_id===p.id);
+  if(ex){const t=Number(ex.cases||0)*ppc+Number(ex.loose||0)+qty;ex.cases=Math.floor(t/ppc);ex.loose=t%ppc;if(docQty!=null)ex.doc=(ex.doc||0)+docQty}
+  else d.lines.push({product_id:p.id,cases:Math.floor(qty/ppc),loose:qty%ppc,hint:u.label,code:u.code,fromDoc:true,doc:docQty})}
+ alcDelDraw();return done}
 function alcDelMatch(i){
  alcDelSnapshot();const d=window.alcDel,u=d.unmatched[i];if(!u)return;window.alcDelHtml=window.alcDelHtml||$('modal').innerHTML;window.alcDelMI=i;
  const guess=(AP().descFormat(u.line?.description||'')?.words||String(u.line?.description||'').toLowerCase().replace(/[^a-z ]+/g,' ').split(/\s+/).filter(Boolean)).join(' ');
@@ -528,20 +554,24 @@ async function alcDelApply(){
  alcDelSnapshot();const d=window.alcDel,kind=$('adKind').value;
  if(!d.pages?.length)return toast('Attach the delivery document (PDF or photos)');
  // v67: the number is optional. Blank (not on the document or not readable) = the document's fingerprint; the same document still can't be received twice.
- const ref=$('adRef').value.trim()||('DOC-'+String(d.sha||'').slice(0,8).toUpperCase());if(!d.lines.length)return toast('Add the items received');
- if((d.unmatched||[]).length&&!confirm(`${d.unmatched.length} document line(s) have no product and will be skipped. Continue?`))return;
- const lines=[];for(const l of d.lines){const p=alcProd(l.product_id),c=Number(l.cases||0),x=Number(l.loose||0);
-  if(!Number.isInteger(c)||c<0||x<0||!Number.isFinite(x))return toast('Quantities must be whole numbers');const packs=Math.round((c*p.supplier_packs_per_case+x)*1000)/1000;
-  if(packs>0)lines.push({product_id:p.id,packs,...(l.manualCode&&l.code?{alias_key:l.code}:{})})}
- if(!lines.length)return toast('Enter quantities');
- const total=lines.reduce((s,l)=>s+l.packs,0);if(!confirm(`Receive ${lines.length} products (${total} retail packs) on ${kind==='lcbo'?'LCBO':'Beer Store'} delivery ${ref}?`))return;
+ const ref=$('adRef').value.trim()||('DOC-'+String(d.sha||'').slice(0,8).toUpperCase());const fresh=(d.unmatched||[]).filter(u=>u.add),left=(d.unmatched||[]).length-fresh.length;if(!d.lines.length&&!fresh.length)return toast('Add the items received');
+ for(const u of fresh){const a=u.add,whole=(v,max)=>{const n=Number(v);return Number.isInteger(n)&&n>=1&&n<=max};
+  if(String(a.name||'').trim().length<3)return toast('Enter a name for the new product');if(!whole(a.qty,10000))return toast(`Enter the packs received for ${a.name}, or skip the line`);if(!whole(a.ppc,200)||!whole(a.units,48))return toast(`Check packs per case and cans per pack for ${a.name}`)}
+ if(left&&!confirm(`${left} document line(s) have no product and will be skipped. Continue?`))return;
+ const build=()=>{const lines=[];for(const l of d.lines){const p=alcProd(l.product_id),c=Number(l.cases||0),x=Number(l.loose||0);
+  if(!Number.isInteger(c)||c<0||x<0||!Number.isFinite(x))return null;const packs=Math.round((c*p.supplier_packs_per_case+x)*1000)/1000;
+  if(packs>0)lines.push({product_id:p.id,packs,...(l.manualCode&&l.code?{alias_key:l.code}:{})})}return lines};
+ let lines=build();if(!lines)return toast('Quantities must be whole numbers');
+ if(!lines.length&&!fresh.length)return toast('Enter quantities');
+ const total=Math.round((lines.reduce((s,l)=>s+l.packs,0)+fresh.reduce((s,u)=>s+Number(u.add.qty),0))*1000)/1000;if(!confirm(`Receive ${lines.length+fresh.length} products (${total} retail packs) on ${kind==='lcbo'?'LCBO':'Beer Store'} delivery ${ref}?${fresh.length?`\n\nNew products to add to inventory:\n${fresh.map(u=>'• '+u.add.name.trim()).join('\n')}`:''}`))return;
  $('adGo').disabled=true;
  try{if(!d.paths?.length){d.paths=[];for(const p of d.pages)d.paths.push(await alcUploadDoc('delivery',p.sha,p.file))}
+  if(fresh.length){d.added=[...(d.added||[]),...await alcDelAddNew(kind)];lines=build()}
   const skipped=[...(d.skipped||[]),...(d.unmatched||[])].map(u=>({line:u.label}));
   const {data:imp,error}=await client.rpc('storeops_alcohol_apply_import',{p_store:alcStoreId(),p_kind:kind,p_sha:d.sha,p_file_name:d.pages.map(p=>p.file.name).join(', '),p_file_path:d.paths.join('\n'),p_doc_ref:ref,p_period_start:null,p_period_end:null,p_lines:lines,p_skipped:skipped,p_affects_stock:true});
   if(error)throw error;closeModal();window.alcDelHtml=null;
   let chk=null;try{chk=await alcRecordCheck(imp?.import_id,d)}catch(e){console.warn('order check',e)}
-  toast(`Delivery ${ref} received: ${total} packs`+(chk?.issues?` · ⚠ ${chk.issues} item${chk.issues>1?'s':''} differ from the ${chk.order_id?'order':'document'}`:''));loadAlcohol(true);
+  toast(`Delivery ${ref} received: ${total} packs`+(d.added?.length?` · ${d.added.length} new product${d.added.length>1?'s':''} added`:'')+(chk?.issues?` · ⚠ ${chk.issues} item${chk.issues>1?'s':''} differ from the ${chk.order_id?'order':'document'}`:''));loadAlcohol(true);
   if(chk?.issues&&typeof ocShowCheck==='function'&&(alcOwner()||(typeof leadCan==='function'&&leadCan('invoices'))))setTimeout(()=>ocShowCheck(chk.check_id),400);
 }catch(e){$('adGo').disabled=false;window.alcDel.msg=`<div class="error">${esc(alcImportErr(e))}</div>`;alcDelMsg()}
 }
