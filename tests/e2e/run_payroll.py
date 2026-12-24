@@ -128,9 +128,11 @@ def main():
             ok('known barcode is priced straight away', page.inner_text('#tabTotal')=='$5.10', page.inner_text('#tabTotal'))
             ctx.close()
             ctx,page=new_page(b,port,errs); login(page,'owner@test'); page.wait_for_timeout(2500); page.select_option('#storeSelect','ALL')
+            # the part above marks Dec 18-31 2026 as sent; when that is also today's period, start this part with it not sent
+            sql("delete from payroll_periods where period_start='"+page.evaluate('PAY.periodOf(dateISO()).start')+"'")
             page.evaluate("PAYUI.period=PAY.periodOf(dateISO());go('payroll')"); page.wait_for_selector('#payTabTable')
             ok('payroll shows the tab total to deduct', '$5.10' in page.inner_text('#payTabTable') and '$5.10' in page.inner_text('#payTable'))
-            page.click('text=Mark as sent'); page.wait_for_timeout(1500)
+            acc=lambda d:d.accept(); page.on('dialog',acc); page.click('button:text-is("Mark as sent")'); page.wait_for_selector('button:has-text("Undo “sent”")'); page.wait_for_timeout(800); page.remove_listener('dialog',acc)
             cur=page.evaluate('PAYUI.period.start'); ok('marking sent takes the tab off', sql(f"select count(*) from staff_tab_entries where deducted_period='{cur}'")=='2')
             page.click('text=Undo “sent”'); page.wait_for_timeout(1500)
             ok('undo puts it back', sql("select count(*) from staff_tab_entries where deducted_period is null")=='2')
