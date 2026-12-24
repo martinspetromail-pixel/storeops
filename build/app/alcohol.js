@@ -292,10 +292,8 @@ async function alcPriceListApply(){
 // ---------- File helpers ----------
 async function alcSha256(buf){const h=await crypto.subtle.digest('SHA-256',buf);return [...new Uint8Array(h)].map(b=>b.toString(16).padStart(2,'0')).join('')}
 let alcPdfjs=null;
-async function alcPdfLines(buf){
- if(!alcPdfjs){alcPdfjs=await import('./vendor/pdf.min.mjs');alcPdfjs.GlobalWorkerOptions.workerSrc=new URL('./vendor/pdf.worker.min.mjs',location.href).href}
- const pdf=await alcPdfjs.getDocument({data:new Uint8Array(buf.slice(0))}).promise;return AP().pdfTextLines(pdf);
-}
+async function alcPdfLib(){if(!alcPdfjs){alcPdfjs=await import('./vendor/pdf.min.mjs');alcPdfjs.GlobalWorkerOptions.workerSrc=new URL('./vendor/pdf.worker.min.mjs',location.href).href}return alcPdfjs}
+async function alcPdfLines(buf){const pdf=await (await alcPdfLib()).getDocument({data:new Uint8Array(buf.slice(0))}).promise;return AP().pdfTextLines(pdf)}
 // v76: one stored Sales Mix report read once for every page that needs it: the beer & wine lines (Alcohol Profit), the
 // tobacco lines (Tobacco Profit) and the till totals (Trends). Each part is kept on this phone after the first time, and two
 // pages asking for the same report at once share one download. need = the parts wanted ('a', 't', 'v'); a part already
