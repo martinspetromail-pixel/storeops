@@ -376,7 +376,7 @@ function stopCamera(){clearInterval(BS.timer);BS.timer=null;try{BS.stream?.getTr
 window.addEventListener('beforeunload',e=>{const s=S();if(s&&s.invoices.some(i=>i.finished&&!i.blobsGone)){e.preventDefault();e.returnValue=''}});
 
 // ---------------------------------------------------------------- batch review summary
-const FLAG_LABEL={duplicate:'Possible duplicate',not_reconciled:'Totals don\'t add up',missing_amounts:'Amounts missing',low_confidence:'Hard to read',other_store:'Other store?'};
+const FLAG_LABEL={duplicate:'Possible duplicate',not_reconciled:'Totals don\'t add up',missing_amounts:'Amounts missing',low_confidence:'Hard to read',other_store:'Other store?',store_check:'Which store?',both_stores:'At both stores'};
 async function loadBatchRows(id){const {data,error}=await client.from('invoice_submissions').select('*').eq('batch_id',id).order('created_at');if(error)throw error;return data||[]}
 let summaryOpen=null;
 async function showBatchSummary(id,filter){summaryOpen={id,filter:filter||summaryOpen?.filter||'all'};

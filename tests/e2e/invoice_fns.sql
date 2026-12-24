@@ -39,7 +39,7 @@ begin
  return v_id;
 end $f$;
 grant execute on function public.storeops_review_invoice(uuid,jsonb,jsonb) to authenticated;
-create table if not exists public.invoice_email_log(id uuid primary key default gen_random_uuid(), submission_id uuid, sha256 text, created_at timestamptz default now());
+create table if not exists public.invoice_email_log(id uuid primary key default gen_random_uuid(), submission_id uuid, store_id uuid, sha256 text, created_at timestamptz default now());
 -- mirror production: calendar assignment_rule is limited to these values
 do $$ begin if not exists(select 1 from pg_constraint where conname='calendar_events_assignment_rule_check') then
  alter table public.calendar_events add constraint calendar_events_assignment_rule_check check (assignment_rule = any (array['next','first','last','shift'])); end if; end $$;

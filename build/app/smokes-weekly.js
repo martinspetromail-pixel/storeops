@@ -21,7 +21,7 @@ const swProdPC=p=>+p?.per_carton||swPerCarton(+p?.size||null)||1;
 function swSizeFrom(t){t=String(t||'');const m=t.match(/(?:\dx|x\s?)(20|25)\b|\b(20|25)\s?(?:s|pk|'s|ks|k|rs|rg|r)\b|\b(20|25)$/i);return m?+(m[1]||m[2]||m[3]):null}
 
 /* ---------- name matching: count sheet, invoices and the POS all spell products differently ---------- */
-const SW_SYN=[[/\bcan\s*clas\s*\/\s*next\b/g,'cc next'],[/\bnextxtra\b/g,'next xtra'],[/\bsm\b/g,'smooth'],[/\bsp\b/g,'special'],[/\blds\b/g,'ld standard'],[/\bnext\s*seven\b/g,'no7'],[/\bnum\s*7\b/g,'no7'],[/\bb\s*\/\s*h\b/g,'bh'],[/\bbldxtra\b/g,'bold xtra'],[/\bsmxtra\b/g,'smooth xtra'],[/\buni\b/g,'unison'],[/\bdu\s*maurier\b/g,'dumaurier'],[/\bjohn\s*player'?s?\b/g,'jps'],[/\bplayer'?s\b/g,'players'],[/\bpall\s*mall\b/g,'pallmall'],
+const SW_SYN=[[/\bnext\s+smooth\s+green\s+ks\s+on\s+king\b/g,'next smooth'],[/\bcan\s*clas\s*\/\s*next\b/g,'cc next'],[/\bnextxtra\b/g,'next xtra'],[/\bsm\b/g,'smooth'],[/\bsp\b/g,'special'],[/\blds\b/g,'ld standard'],[/\bnext\s*seven\b/g,'no7'],[/\bnum\s*7\b/g,'no7'],[/\bb\s*\/\s*h\b/g,'bh'],[/\bbldxtra\b/g,'bold xtra'],[/\bsmxtra\b/g,'smooth xtra'],[/\buni\b/g,'unison'],[/\bdu\s*maurier\b/g,'dumaurier'],[/\bjohn\s*player'?s?\b/g,'jps'],[/\bplayer'?s\b/g,'players'],[/\bpall\s*mall\b/g,'pallmall'],
  [/\bb\s*&\s*h\b|\bbenson\s*(&|and)\s*hedges\b/g,'bh'],[/\bcanadian\s*classics?\b|\bcnd\s*classics?\b/g,'canclassic'],[/\bnumber\s*7\b|\bno\.?\s*7\b/g,'no7'],[/\bmac\s*donald\b/g,'macdonald'],
  [/\bking\s*size\b|\bkings?\b|\bk\.s\.?\b/g,'ks'],[/\bregulars?\b|\breg\b|\brs\b/g,'rg'],[/\bxtar\b/g,'xtra'],[/\bextra\b/g,'xtra'],
  // POS screen abbreviations (e.g. "DuMa Smth 25KS", "Belm Sel 20", "JPS Stan Rc", "CanCls Org")

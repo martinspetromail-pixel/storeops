@@ -61,16 +61,41 @@ function checkInvoiceDate(p:any,fileName:string,received:string){
  }
  return out;
 }
-async function scanSubmission(admin:any,key:string,id:string,bytes:Uint8Array,mime:string){
+// v81: which store is the invoice for? The store's town (or its Canadian Tire number) in the printed deliver-to block; null when neither or both are there.
+const lettersOnly=(s:any)=>String(s||'').toLowerCase().replace(/[^a-z]/g,'');
+function storeOnInvoice(location:any,stores:any[]){
+ const t=lettersOnly(location),named=stores.filter(s=>lettersOnly(s.name)&&t.includes(lettersOnly(s.name)));
+ if(named.length)return named.length===1?named[0]:null;
+ const nums=new Set([...String(location||'').matchAll(/(?<!\d)0*(1053|1083)(?!\d)/g)].map(m=>STORE_NO[m[1]]));
+ const byNo=stores.filter(s=>nums.has(lettersOnly(s.name)));return byNo.length===1?byNo[0]:null;
+}
+// Suppliers that email us directly (Core-Mark, LCBO) don't say which store in the email, so the invoice itself decides. When the email did
+// name the store (sure), nothing is moved: a mismatch is flagged. When nobody says, it is flagged too. Notes start with "Store:".
+async function checkStore(admin:any,id:string,p:any,storeId:string,sure:boolean){
+ const out={flags:[] as string[],notes:[] as string[],store_id:storeId};
+ const {data:all}=await admin.from('stores').select('id,name');const stores=all||[];if(stores.length<2)return out;
+ const here=stores.find((s:any)=>s.id===storeId),found=storeOnInvoice(p.store_location,stores);
+ if(found&&found.id!==storeId){
+  if(sure){out.flags.push('other_store');out.notes.push(`Store: the invoice looks like it is for ${found.name}, but the email came in for ${here?.name||'this store'}.`)}
+  else{out.store_id=found.id;out.notes.push(`Store: filed under ${found.name}, as printed on the invoice.`)}
+ }else if(!found&&!sure){out.flags.push('store_check');out.notes.push(`Store: neither the email nor the invoice says which store this is for. It was put under ${here?.name||'this store'}; check it before approving.`)}
+ if(p.invoice_number){
+  const {data:same}=await admin.from('invoice_submissions').select('id,store_id,status,extracted_data').eq('extracted_data->>invoice_number',p.invoice_number).neq('id',id).neq('status','rejected');
+  const hit=(same||[]).find((x:any)=>x.store_id!==out.store_id&&p.total!=null&&x.extracted_data?.total!=null&&Math.abs(Number(x.extracted_data.total)-Number(p.total))<0.01);
+  if(hit){out.flags.push('both_stores');out.notes.push(`Store: the same invoice (${p.invoice_number}, same total) is already under ${stores.find((s:any)=>s.id===hit.store_id)?.name||'the other store'}.`)}
+ }
+ return out;
+}
+async function scanSubmission(admin:any,key:string,id:string,bytes:Uint8Array,mime:string,sure:boolean){
  const {data:locked}=await admin.from('invoice_submissions').update({status:'processing',scan_started_at:new Date().toISOString(),scan_error:null}).eq('id',id).eq('status','ready').select('id');
  if(!locked?.length)return;
  try{
-  const {data:row}=await admin.from('invoice_submissions').select('file_name,created_at').eq('id',id).maybeSingle();const received=String(row?.created_at||new Date().toISOString()).slice(0,10);
+  const {data:row}=await admin.from('invoice_submissions').select('file_name,created_at,store_id').eq('id',id).maybeSingle();const received=String(row?.created_at||new Date().toISOString()).slice(0,10);
   const data=bytesToB64(bytes);
   const content=mime==='application/pdf'?{type:'document',source:{type:'base64',media_type:'application/pdf',data}}:{type:'image',source:{type:'base64',media_type:mime,data}};
   const num={type:['number','null']},txt=(d:string)=>({type:'string',description:d+' Empty string if not printed.'});
-  const tool={name:'record_invoice',description:'Record the fields read from the invoice.',input_schema:{type:'object',additionalProperties:false,required:['supplier','invoice_number','invoice_date','currency','subtotal','hst','gst','other_tax','total','tax_registration','expense_category','warnings','items','charges'],properties:{
-   supplier:txt('Supplier name.'),invoice_number:txt('Invoice number.'),invoice_date:txt('Invoice date as YYYY-MM-DD.'),currency:txt('Currency, e.g. CAD.'),
+  const tool={name:'record_invoice',description:'Record the fields read from the invoice.',input_schema:{type:'object',additionalProperties:false,required:['store_location','supplier','invoice_number','invoice_date','currency','subtotal','hst','gst','other_tax','total','tax_registration','expense_category','warnings','items','charges'],properties:{
+   store_location:txt("The customer's store the goods were delivered to: name, store number, street and town from the ship-to / deliver-to / sold-to block. Never the supplier's own address."),supplier:txt('Supplier name.'),invoice_number:txt('Invoice number.'),invoice_date:txt('Invoice date as YYYY-MM-DD.'),currency:txt('Currency, e.g. CAD.'),
    subtotal:{type:['number','null'],description:'Before tax, including non-tax deposits, fees and discounts, so subtotal + all taxes = total'},
    hst:num,gst:num,other_tax:num,total:num,tax_registration:txt("Supplier's GST/HST registration number as printed."),
    expense_category:txt('Suggested category, e.g. Inventory - beverages, Inventory - snacks, Supplies, Repairs & maintenance, Utilities, Fuel, Other.'),
@@ -85,8 +110,10 @@ async function scanSubmission(admin:any,key:string,id:string,bytes:Uint8Array,mi
   parsed.currency='CAD'; // all StoreOps invoices are Canadian dollars
   parsed.items=parsed.items.filter((i:any)=>i&&typeof i==='object').slice(0,300);
   parsed.charges=Array.isArray(parsed.charges)?parsed.charges.filter((c:any)=>c&&typeof c==='object').slice(0,30).map((c:any)=>({description:String(c.description??'').slice(0,200),kind:String(c.kind||'other'),amount:c.amount==null||!Number.isFinite(Number(c.amount))?null:Number(c.amount)})):[];
-  const dc=checkInvoiceDate(parsed,row?.file_name||'',received);if(dc.notes.length)parsed.review_notes=dc.notes;
-  await admin.from('invoice_submissions').update({status:'review',extracted_data:parsed,scan_error:null,review_flags:dc.flags}).eq('id',id).eq('status','processing');
+  const dc=checkInvoiceDate(parsed,row?.file_name||'',received);
+  const sc=await checkStore(admin,id,parsed,row?.store_id,sure);const notes=[...sc.notes,...dc.notes];if(notes.length)parsed.review_notes=notes;
+  await admin.from('invoice_submissions').update({status:'review',extracted_data:parsed,scan_error:null,review_flags:[...sc.flags,...dc.flags],...(sc.store_id&&sc.store_id!==row?.store_id?{store_id:sc.store_id}:{})}).eq('id',id).eq('status','processing');
+  if(sc.store_id&&sc.store_id!==row?.store_id)await admin.from('invoice_email_log').update({store_id:sc.store_id}).eq('submission_id',id);
  }catch(e){await admin.from('invoice_submissions').update({status:'failed',scan_error:(e instanceof Error?e.message:'Scan failed').slice(0,500)}).eq('id',id).eq('status','processing')}
 }
 Deno.serve(async(req)=>{
@@ -113,7 +140,9 @@ Deno.serve(async(req)=>{
   const norm=(s:string)=>String(s||'').toLowerCase().replace(/[^a-z]/g,'');
   const hint=norm(String(body.to||'')+' '+String(body.subject||''));
   // Store: named in the To address or subject first, then the sender's address (e.g. 1083.port_elgin@...), else Kincardine.
-  const store=(stores||[]).find((s:any)=>hint.includes(norm(s.name)))||(stores||[]).find((s:any)=>norm(fromAddr.split('@')[0]).includes(norm(s.name)))||(stores||[]).find((s:any)=>norm(s.name)==='kincardine')||(stores||[])[0];
+  // The Kincardine fallback is only a starting point: the scan then reads the store off the invoice (checkStore).
+  const named=(stores||[]).find((s:any)=>hint.includes(norm(s.name)))||(stores||[]).find((s:any)=>norm(fromAddr.split('@')[0]).includes(norm(s.name)));
+  const store=named||(stores||[]).find((s:any)=>norm(s.name)==='kincardine')||(stores||[])[0];
   const {data:owner}=await admin.from('profiles').select('id').eq('role','owner').eq('active',true).order('created_at').limit(1).single();
   if(!store||!owner)return json(500,{error:'Store or owner not found'});
   const sender=String(body.from||'unknown sender').slice(0,120);const added:any[]=[];const skipped:string[]=[];let statements=0;
@@ -147,10 +176,10 @@ Deno.serve(async(req)=>{
    const {error:ue}=await admin.storage.from('storeops-invoices').upload(path,bytes,{contentType:mime,upsert:false});
    if(ue){await admin.from('invoice_email_log').delete().eq('attachment_sha256',sha);await admin.from('invoice_submissions').delete().eq('id',id);skipped.push(name+': '+ue.message);continue}
    await admin.from('invoice_submissions').update({status:'ready'}).eq('id',id);
-   added.push({id,bytes,mime,store:st.name});
+   added.push({id,bytes,mime,store:st.name,sure:!!(fileStore||named)});
   }
   const key=Deno.env.get('ANTHROPIC_API_KEY');
-  if(key&&added.length){const work=(async()=>{for(const a of added)await scanSubmission(admin,key,a.id,a.bytes,a.mime)})();
+  if(key&&added.length){const work=(async()=>{for(const a of added)await scanSubmission(admin,key,a.id,a.bytes,a.mime,a.sure)})();
    // @ts-ignore EdgeRuntime is provided by Supabase
    if(typeof EdgeRuntime!=='undefined')EdgeRuntime.waitUntil(work);else await work;}
   return json(200,{added:added.length+statements,invoices:added.length,statements,store:[...new Set(added.map(a=>a.store))].join(', ')||store.name,skipped});
