@@ -19,7 +19,7 @@ def main():
             page.click('text=Receive delivery'); page.wait_for_selector('#adFile')
             page.set_input_files('#adFile','/home/claude/tests/e2e/upc.png'); page.wait_for_function("()=>/read it automatically/.test(document.getElementById('adMsg').innerText)",timeout=20000)
             page.evaluate(f"alcDelApplyDoc({json.dumps(doc)})"); page.wait_for_timeout(500); m=page.inner_text('#modal')
-            ok('reads the slip: 6 matched by description, 1 needs a product, 2 not picked up', '6 matched' in m and '1 need a product' in m and '2 not picked up' in m, m[:500])
+            ok('reads the slip: 6 matched by description, 1 new, 2 not picked up', '6 matched' in m and '1 new' in m and '2 not picked up' in m, m[:500])
             ok('lines with 0 picked up are listed and add nothing', 'Ordered but not picked up' in m and 'BLUE 473ML 6TC CAN — ordered 4, none picked up' in m and 'MAXIMUM ICE' in m and page.evaluate("window.alcDel.lines.some(l=>l.product_id==='"+P['Labatt Blue 6X473 ml Can']+"')")==False)
             g=page.evaluate("window.alcDel.lines.map(l=>[alcProd(l.product_id).name,Number(l.cases),Number(l.loose),(l.warn||[]).join(';'),l.manualCode,l.code])")
             gd={x[0]:x for x in g}
@@ -33,7 +33,7 @@ def main():
             # choose product for the unmatched Stella: a search list, not a prompt
             sp=mk('Stella Artois 6X330 ml Bottle','14555',4)
             page.evaluate("ALC.products.push({id:'"+sp+"',name:'Stella Artois 6X330 ml Bottle',supplier:'beer_store',supplier_code:'14555',supplier_packs_per_case:4,retail_units_per_pack:1,active:true})")
-            page.click('#modal >> text=Choose product'); page.wait_for_selector('#admQ')
+            page.click('#modal >> text=Already in my list'); page.wait_for_selector('#admQ')
             ok('Choose product opens a search box pre-filled from the description', page.input_value('#admQ')=='stella artois' and 'Stella Artois 6X330' in page.inner_text('#admHits'), [page.input_value('#admQ'),page.inner_text('#admHits')[:200]])
             page.click('#admHits button:has-text("Stella Artois")'); page.wait_for_timeout(400)
             ok('picked: back on the delivery with the line added', page.evaluate("window.alcDel.unmatched.length")==0 and page.evaluate("window.alcDel.lines.some(l=>l.product_id==='"+sp+"')"))
