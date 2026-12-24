@@ -26,6 +26,8 @@ let k=0;async function send(o,fields){scan={supplier:'Core-Mark',invoice_number:
  r=await send({from:CM},{store_location:'CANADIAN TIRE GAS BAR 1083, 5124 HWY 21 RR3, PORT ELGIN ON'});
  ok('Core-Mark direct, invoice says Port Elgin: filed under Port Elgin',r.s.status==='review'&&r.store==='P'&&r.l.store_id==='P'&&!r.flags,r);ok('and says so in the notes',/filed under Port Elgin/.test(r.notes),r.notes);
  ok('the AI is asked for the delivery store',sent.tools[0].input_schema.required.includes('store_location'));
+ ok('it is told ship-to wins over sold-to',/SHIP TO[^]*ignore sold-to/.test(sent.tools[0].input_schema.properties.store_location.description));
+ r=await send({from:'<LCBOnoreply@lcbo.com>',name:'Invoice_0901322362.pdf'},{supplier:'LCBO',invoice_number:'L1',store_location:'5124 Highway 21, Port Elgin, ON N0H 2C7'});ok('LCBO shipped to Port Elgin: filed under Port Elgin',r.store==='P'&&!r.flags,r);
  r=await send({from:CM},{invoice_number:'1',store_location:'Canadian Tire Gas+ 792 Broadway St, Kincardine ON'});ok('invoice says Kincardine: stays, no flag',r.store==='K'&&!r.flags,r);
  r=await send({from:CM},{invoice_number:'2',store_location:'CTP0001083'.replace('CTP','CTP ')});ok('only the store number printed: used',r.store==='P'&&!r.flags,r);
  r=await send({from:CM},{invoice_number:'3',store_location:'Canadian Tire Gas Bar'});ok('no store anywhere: flagged, not silently Kincardine',r.store==='K'&&r.flags==='store_check',r);

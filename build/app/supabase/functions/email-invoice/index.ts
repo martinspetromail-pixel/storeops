@@ -61,7 +61,7 @@ function checkInvoiceDate(p:any,fileName:string,received:string){
  }
  return out;
 }
-// v81: which store is the invoice for? The store's town (or its Canadian Tire number) in the printed deliver-to block; null when neither or both are there.
+// v81: which store is the invoice for? The ship-to section decides (Martin, 24 Dec 2026, about LCBO). The store's town (or its Canadian Tire number) in the printed deliver-to block; null when neither or both are there.
 const lettersOnly=(s:any)=>String(s||'').toLowerCase().replace(/[^a-z]/g,'');
 function storeOnInvoice(location:any,stores:any[]){
  const t=lettersOnly(location),named=stores.filter(s=>lettersOnly(s.name)&&t.includes(lettersOnly(s.name)));
@@ -95,7 +95,7 @@ async function scanSubmission(admin:any,key:string,id:string,bytes:Uint8Array,mi
   const content=mime==='application/pdf'?{type:'document',source:{type:'base64',media_type:'application/pdf',data}}:{type:'image',source:{type:'base64',media_type:mime,data}};
   const num={type:['number','null']},txt=(d:string)=>({type:'string',description:d+' Empty string if not printed.'});
   const tool={name:'record_invoice',description:'Record the fields read from the invoice.',input_schema:{type:'object',additionalProperties:false,required:['store_location','supplier','invoice_number','invoice_date','currency','subtotal','hst','gst','other_tax','total','tax_registration','expense_category','warnings','items','charges'],properties:{
-   store_location:txt("The customer's store the goods were delivered to: name, store number, street and town from the ship-to / deliver-to / sold-to block. Never the supplier's own address."),supplier:txt('Supplier name.'),invoice_number:txt('Invoice number.'),invoice_date:txt('Invoice date as YYYY-MM-DD.'),currency:txt('Currency, e.g. CAD.'),
+   store_location:txt("The customer's store the goods were shipped to: name, store number, street and town exactly as printed in the SHIP TO (or deliver to) section. If there is a ship-to section, copy only that and ignore sold-to, bill-to and head-office addresses. Only when there is no ship-to section, use the sold-to / customer address. Never the supplier's own address."),supplier:txt('Supplier name.'),invoice_number:txt('Invoice number.'),invoice_date:txt('Invoice date as YYYY-MM-DD.'),currency:txt('Currency, e.g. CAD.'),
    subtotal:{type:['number','null'],description:'Before tax, including non-tax deposits, fees and discounts, so subtotal + all taxes = total'},
    hst:num,gst:num,other_tax:num,total:num,tax_registration:txt("Supplier's GST/HST registration number as printed."),
    expense_category:txt('Suggested category, e.g. Inventory - beverages, Inventory - snacks, Supplies, Repairs & maintenance, Utilities, Fuel, Other.'),

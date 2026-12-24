@@ -10,7 +10,7 @@ Built and tested 18 Dec 2026 (`tests/e2e/run_newstation.py`, 14/14). **Not set u
 
 | File | What it is |
 |---|---|
-| `01_schema.sql` | The whole database structure, copied from live StoreOps on 18 Dec 2026: 91 tables, 116 functions, 220 security rules, 9 file buckets. No rows. |
+| `01_schema.sql` | The whole database structure, copied from live StoreOps on 18 Dec 2026 (plus v81's storeops_move_invoice_store): 91 tables, 117 functions, 220 security rules, 9 file buckets. No rows. |
 | `02_starter_data.sql` | The store, its chat, Ontario stat holidays, payroll settings (overtime after 44 h), fresh private tokens, the two timed jobs. |
 | `make_setup.py` | Fills the station's name, number, project id and the owners' emails into the files above (writes them to a folder you choose, outside the repo) and makes `03_owners.sql`. |
 | `make_vapid_keys.js` | Makes the station's own phone-notification keys. |
