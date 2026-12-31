@@ -37,6 +37,13 @@ let k=0;async function send(o,fields){scan={supplier:'Core-Mark',invoice_number:
  r=await send({from:'x@y.ca',name:'NPP Invoice-CTPA001083-REF.pdf'},{invoice_number:'7'});ok('store number in the file name still wins',r.store==='P'&&!r.flags,r);
  r=await send({from:'1053 Kincardine <1053.kincardine@ctpagent.ca>'},{store_location:'Kincardine'});ok('same invoice already under the other store: flagged',r.store==='K'&&r.flags==='both_stores'&&/already under Port Elgin/.test(r.notes),r);
  r=await send({from:'1053 Kincardine <1053.kincardine@ctpagent.ca>'},{total:50,subtotal:37,store_location:'Kincardine'});ok('same number, different total: not flagged',!r.flags,r);
+ // v84: Core-Mark's PAD Statement (payment notice) is left out; everything else still comes in
+ const PAD='Core-Mark Notification <BATCH-ID-PAD@pfgc.com>',cnt=()=>db.invoice_submissions.length+'/'+db.invoice_email_log.length;let c=cnt();sent=null;
+ r=await send({from:PAD,name:'PAD Statement.PDF',subject:'PAD'});ok('Core-Mark PAD Statement: not saved, not read by AI, reason given',cnt()===c&&!sent&&r.j.added===0&&/payment notice/.test(r.j.skipped.join()),r.j);
+ r=await send({from:'Martin <m@example.ca>',name:'PAD Statement.PDF',subject:'Fwd: Core-Mark PAD'});ok('forwarded copy: left out too',cnt()===c&&!sent,r.j);
+ r=await send({from:PAD,name:'BLOP25A1.pdf'},{invoice_number:'20',store_location:'Kincardine'});ok('a real invoice from that address still comes in',r.j.invoices===1&&r.s.status==='review',r.j);
+ r=await send({from:'ar@othersupplier.ca',name:'PAD Statement.pdf'},{supplier:'Other',invoice_number:'21'});ok('another supplier\'s PAD Statement still comes in',r.j.invoices===1,r.j);
+ r=await send({from:PAD,name:'Notepad Statement.pdf'},{invoice_number:'22'});ok('only names starting with PAD Statement',r.j.invoices===1,r.j);
  db.stores=[{id:'K',name:'Paisley'}];r=await send({from:CM},{invoice_number:'8'});ok('a one-store copy is never asked which store',r.store==='K'&&r.s.status==='review'&&!r.flags,r);
  console.log(`${pass}/${n} passed`);process.exit(pass===n?0:1);
 })();
