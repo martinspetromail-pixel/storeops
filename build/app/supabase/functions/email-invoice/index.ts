@@ -151,7 +151,7 @@ Deno.serve(async(req)=>{
    const mime=String(a.mime||'').toLowerCase();const ext=MIME[mime];const name=String(a.name||'invoice').slice(0,150);
    if(!ext){skipped.push(name+': not a PDF or photo');continue}
    // v84: Core-Mark also emails a "PAD Statement" (bank payment notice) for every invoice. It repeats the invoice's total, so it is not saved or read.
-   if(/^PAD[\s_-]*Statement/i.test(name)&&/@([\w-]+\.)*(pfgc|core-?mark)\.com$|core-?mark/i.test(fromAddr+'\n'+subj)){skipped.push(name+': Core-Mark payment notice, not an invoice');continue}
+   if(/^PAD[\s_-]*Statement/i.test(name)&&(/@([\w-]+\.)*(pfgc|core-?mark)\.com$/i.test(fromAddr)||/core-?mark/i.test(subj))){skipped.push(name+': Core-Mark payment notice, not an invoice');continue}
    let bytes:Uint8Array;try{bytes=b64ToBytes(String(a.data||''))}catch{skipped.push(name+': unreadable');continue}
    if(!bytes.length||bytes.length>MAX_BYTES){skipped.push(name+': empty or over 8 MB');continue}
    const sha=await sha256(bytes);
